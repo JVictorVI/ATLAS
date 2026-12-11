@@ -129,9 +129,10 @@ export class AtlasConfigManager {
     executionMode: AtlasExecutionMode = this.getCurrentMode(),
   ) {
     const config = this.getConfig();
+    const currentProfile = this.getContextProfile(executionMode);
     const normalized = AtlasContextProfileService.normalize(
-      profile,
-      this.getContextProfile(executionMode),
+      { ...currentProfile, ...profile },
+      currentProfile,
     );
     config.custom = {
       ...(config.custom ?? {}),

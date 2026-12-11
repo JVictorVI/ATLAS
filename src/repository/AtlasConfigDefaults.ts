@@ -325,7 +325,16 @@ export class AtlasConfigDefaults {
       providersById.set(provider.id, provider);
     }
 
-    for (const provider of configured ?? []) {
+    for (const provider of Array.isArray(configured) ? configured : []) {
+      if (
+        typeof provider !== "object" ||
+        provider === null ||
+        Array.isArray(provider) ||
+        typeof provider.id !== "string" ||
+        !provider.id.trim()
+      ) {
+        continue;
+      }
       providersById.set(provider.id, {
         ...providersById.get(provider.id),
         ...provider,
@@ -340,15 +349,15 @@ export class AtlasConfigDefaults {
   ): Partial<AtlasCloudConfigs> {
     const picked: Partial<AtlasCloudConfigs> = {};
 
-    if (typeof defaults?.temperature === "number") {
+    if (typeof defaults?.temperature === "number" && Number.isFinite(defaults.temperature)) {
       picked.temperature = defaults.temperature;
     }
 
-    if (typeof defaults?.maxTokens === "number") {
+    if (typeof defaults?.maxTokens === "number" && Number.isFinite(defaults.maxTokens)) {
       picked.maxTokens = defaults.maxTokens;
     }
 
-    if (typeof defaults?.topP === "number") {
+    if (typeof defaults?.topP === "number" && Number.isFinite(defaults.topP)) {
       picked.topP = defaults.topP;
     }
 

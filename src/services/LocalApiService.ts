@@ -678,27 +678,69 @@ export class LocalApiService {
       );
     }
 
+    this.throwIfAborted(signal);
+
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let fullContent = "";
     let buffer = "";
     let finishReason: string | undefined;
-    let abortRequested = signal?.aborted === true;
+    let abortRequested = false;
+    let isStreamFinished = false;
 
     const abortStream = () => {
       abortRequested = true;
       void reader.cancel().catch(() => undefined);
     };
 
-    if (abortRequested) {
-      throw this.createAbortError();
-    }
+    const processLine = (line: string) => {
+      this.throwIfAborted(signal);
+
+      const trimmedLine = line.trim();
+      if (!trimmedLine.startsWith("data:")) {
+        return;
+      }
+
+      const dataStr = trimmedLine.slice(5).trim();
+      if (!dataStr) {
+        return;
+      }
+
+      if (dataStr === "[DONE]") {
+        isStreamFinished = true;
+        return;
+      }
+
+      let parsed: {
+        choices?: {
+          delta?: { content?: string };
+          finish_reason?: string;
+        }[];
+      };
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch {
+        return;
+      }
+
+      const choice = parsed?.choices?.[0];
+      const textChunk = choice?.delta?.content;
+
+      if (typeof choice?.finish_reason === "string") {
+        finishReason = choice.finish_reason;
+      }
+
+      if (typeof textChunk === "string" && textChunk) {
+        fullContent += textChunk;
+        onChunk?.(textChunk);
+      }
+
+      this.throwIfAborted(signal);
+    };
 
     signal?.addEventListener("abort", abortStream, { once: true });
 
     try {
-      let isStreamFinished = false;
-
       while (!isStreamFinished) {
         if (abortRequested) {
           throw this.createAbortError();
@@ -715,40 +757,23 @@ export class LocalApiService {
         }
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
+        const lines = buffer.split(/\r?\n/);
         buffer = lines.pop() || "";
 
         for (const line of lines) {
-          const trimmedLine = line.trim();
-          if (!trimmedLine.startsWith("data: ")) {
-            continue;
-          }
-
-          const dataStr = trimmedLine.slice(6).trim();
-          if (!dataStr) {
-            continue;
-          }
-
-          if (dataStr === "[DONE]") {
-            isStreamFinished = true;
+          processLine(line);
+          if (isStreamFinished) {
             break;
           }
+        }
+      }
 
-          try {
-            const parsed = JSON.parse(dataStr);
-            const choice = parsed?.choices?.[0];
-            const textChunk = choice?.delta?.content || "";
-
-            if (typeof choice?.finish_reason === "string") {
-              finishReason = choice.finish_reason;
-            }
-
-            if (textChunk) {
-              fullContent += textChunk;
-              onChunk?.(textChunk);
-            }
-          } catch {
-            // Ignora fragmentos SSE incompletos.
+      if (!isStreamFinished) {
+        buffer += decoder.decode();
+        for (const line of buffer.split(/\r?\n/)) {
+          processLine(line);
+          if (isStreamFinished) {
+            break;
           }
         }
       }

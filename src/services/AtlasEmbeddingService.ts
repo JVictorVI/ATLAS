@@ -47,7 +47,11 @@ export class AtlasEmbeddingService {
     ) {
       this.throwIfAborted(signal);
       const batch = texts.slice(offset, offset + AtlasEmbeddingService.batchSize);
-      embeddings.push(...(await this.embedBatch(batch, signal)));
+      const vectors = await this.embedBatch(batch, signal);
+      if (embeddings.length > 0 && vectors[0].length !== embeddings[0].length) {
+        throw new Error("Dimensões dos vetores de embeddings são inválidas entre lotes.");
+      }
+      embeddings.push(...vectors);
     }
     return embeddings;
   }
@@ -213,7 +217,8 @@ export class AtlasEmbeddingService {
         (vector) =>
           Array.isArray(vector) &&
           vector.length > 0 &&
-          vector.every((item) => typeof item === "number"),
+          vector.length === vectors[0]?.length &&
+          vector.every((item) => typeof item === "number" && Number.isFinite(item)),
       )
     ) {
       throw new Error(

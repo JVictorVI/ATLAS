@@ -13,6 +13,7 @@ export class AtlasChromaService {
   private process: ChildProcess | null = null;
   private client: ChromaClient | null = null;
   private startupPromise: Promise<ChromaClient> | null = null;
+  private startupController: AbortController | null = null;
   private startupError: Error | null = null;
   private port: number | null = null;
   private readonly host = "127.0.0.1";
@@ -35,16 +36,27 @@ export class AtlasChromaService {
       return this.startupPromise;
     }
 
-    this.startupPromise = this.start();
+    const controller = new AbortController();
+    this.startupController = controller;
+    const startup = this.start(controller.signal);
+    this.startupPromise = startup;
 
     try {
-      return await this.startupPromise;
+      return await startup;
     } catch (error) {
-      this.startupError = error instanceof Error ? error : new Error(String(error));
-      logAtlasRuntimeError("ChromaDB", this.startupError);
-      throw this.startupError;
+      if (this.startupPromise === startup) {
+        const child = this.process;
+        this.clearStoppedProcess();
+        child?.kill();
+        this.startupError = error instanceof Error ? error : new Error(String(error));
+        logAtlasRuntimeError("ChromaDB", this.startupError);
+      }
+      throw error;
     } finally {
-      this.startupPromise = null;
+      if (this.startupPromise === startup) {
+        this.startupPromise = null;
+        this.startupController = null;
+      }
     }
   }
 
@@ -60,17 +72,16 @@ export class AtlasChromaService {
   }
 
   public stop(): void {
-    if (this.process) {
-      this.process.kill();
-    }
-
-    this.process = null;
-    this.client = null;
-    this.port = null;
+    const child = this.process;
+    this.startupController?.abort();
+    this.startupController = null;
+    this.startupPromise = null;
+    this.clearStoppedProcess();
     this.startupError = null;
+    child?.kill();
   }
 
-  private async start(): Promise<ChromaClient> {
+  private async start(signal: AbortSignal): Promise<ChromaClient> {
     const bindingPath = this.resolveBindingPath();
 
     if (!bindingPath) {
@@ -91,7 +102,9 @@ export class AtlasChromaService {
     }
 
     fs.mkdirSync(this.dataPath, { recursive: true });
-    this.port = await this.findAvailablePort();
+    const port = await this.findAvailablePort(signal);
+    this.throwIfStartupAborted(signal);
+    this.port = port;
     this.startupError = null;
 
     const diagnostics = new AtlasRuntimeDiagnostics();
@@ -162,7 +175,8 @@ export class AtlasChromaService {
       ssl: false,
     });
 
-    await this.waitUntilReady(client, child);
+    await this.waitUntilReady(client, child, signal);
+    this.throwIfStartupAborted(signal);
     this.client = client;
     return client;
   }
@@ -206,60 +220,139 @@ export class AtlasChromaService {
     return packages[key] ?? null;
   }
 
-  private async waitUntilReady(client: ChromaClient, child: ChildProcess): Promise<void> {
+  private async waitUntilReady(
+    client: ChromaClient,
+    child: ChildProcess,
+    signal: AbortSignal,
+  ): Promise<void> {
     const deadline = Date.now() + 30000;
+    const timeoutError = new Error("O ChromaDB não ficou pronto dentro de 30 segundos.");
+    let timer: ReturnType<typeof setTimeout>;
+    let abortStartup!: () => void;
+    let processFailed!: () => void;
+    const interrupted = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(timeoutError), 30000);
+      abortStartup = () => reject(this.createStartupAbortError());
+      processFailed = () => reject(
+        this.startupError ?? new Error("O ChromaDB encerrou antes de ficar pronto."),
+      );
+      signal.addEventListener("abort", abortStartup, { once: true });
+      child.on("error", processFailed);
+      child.on("close", processFailed);
+    });
 
-    while (Date.now() < deadline) {
-      if (this.startupError) {
-        throw this.startupError;
-      }
+    try {
+      while (Date.now() < deadline) {
+        this.throwIfStartupAborted(signal);
+        if (this.startupError) {
+          throw this.startupError;
+        }
 
-      if (this.process !== child) {
-        throw new Error("O ChromaDB encerrou antes de ficar pronto.");
-      }
+        if (this.process !== child) {
+          throw new Error("O ChromaDB encerrou antes de ficar pronto.");
+        }
 
-      try {
-        await client.heartbeat();
+        try {
+          await Promise.race([client.heartbeat(), interrupted]);
+        } catch (error) {
+          this.throwIfStartupAborted(signal);
+          if (this.startupError) {
+            throw this.startupError;
+          }
+          if (error === timeoutError) {
+            throw error;
+          }
+          await Promise.race([
+            new Promise((resolve) => setTimeout(resolve, 400)),
+            interrupted,
+          ]);
+          continue;
+        }
+
+        this.throwIfStartupAborted(signal);
+        if (this.startupError) {
+          throw this.startupError;
+        }
+        if (this.process !== child) {
+          throw new Error("O ChromaDB encerrou antes de ficar pronto.");
+        }
         if (this.process === child && child.exitCode === null && child.signalCode === null) {
           return;
         }
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        // The process may have exited before its close event has arrived.
+        await Promise.race([
+          new Promise((resolve) => setTimeout(resolve, 400)),
+          interrupted,
+        ]);
       }
+      throw timeoutError;
+    } finally {
+      clearTimeout(timer!);
+      signal.removeEventListener("abort", abortStartup);
+      child.removeListener("error", processFailed);
+      child.removeListener("close", processFailed);
     }
-
-    if (this.process === child) {
-      this.stop();
-    }
-    throw new Error("O ChromaDB não ficou pronto dentro de 30 segundos.");
   }
 
-  private async findAvailablePort(): Promise<number> {
+  private async findAvailablePort(signal: AbortSignal): Promise<number> {
     return new Promise((resolve, reject) => {
       const server = net.createServer();
+      let settled = false;
+      const finish = (error?: Error, port?: number) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        signal.removeEventListener("abort", abortStartup);
+        if (error) {
+          reject(error);
+        } else {
+          resolve(port!);
+        }
+      };
+      const abortStartup = () => {
+        server.close(() => undefined);
+        finish(this.createStartupAbortError());
+      };
 
       server.unref();
-      server.on("error", reject);
+      server.on("error", (error) => finish(error));
+      signal.addEventListener("abort", abortStartup, { once: true });
       server.listen(0, this.host, () => {
+        if (settled) {
+          return;
+        }
         const address = server.address();
 
         if (!address || typeof address === "string") {
           server.close();
-          reject(new Error("Não foi possível reservar uma porta para o ChromaDB."));
+          finish(new Error("Não foi possível reservar uma porta para o ChromaDB."));
           return;
         }
 
         const selectedPort = address.port;
         server.close((error) => {
           if (error) {
-            reject(error);
+            finish(error);
             return;
           }
 
-          resolve(selectedPort);
+          finish(undefined, selectedPort);
         });
       });
     });
+  }
+
+  private createStartupAbortError(): Error {
+    const error = new Error("Inicialização do ChromaDB cancelada.");
+    error.name = "AbortError";
+    return error;
+  }
+
+  private throwIfStartupAborted(signal: AbortSignal): void {
+    if (signal.aborted) {
+      throw this.createStartupAbortError();
+    }
   }
 
   private clearStoppedProcess(): void {

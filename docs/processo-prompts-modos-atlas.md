@@ -67,6 +67,11 @@ Antes de resolver o modo, o perfil de contexto é normalizado. Se não houver pe
 4. Se não houver contexto de código, retorna `developer-assistant`.
 5. Se houver contexto de código, calcula pontuações arquiteturais e de desenvolvimento.
 
+A busca respeita limites de palavras e identificadores: `ISP` dentro de `isPending`
+ou `API` dentro de `capítulos` não são sinais técnicos. A comparação ignora caixa,
+acentos e espaços repetidos, reconhece plurais simples terminados em `s` e conta
+cada termo normalizado equivalente uma única vez por grupo de pontuação.
+
 ### Sinais de análise rápida
 
 Exemplos:
@@ -190,6 +195,10 @@ Quando houver trechos RAG, a mensagem de contexto orienta a usar os que tenham r
 
 A subseção **Sugestões de refatoração** explica brevemente o que poderia ser alterado, como fazer isso em linhas gerais, por que seguir esse caminho e quais impactos e ganhos esperar. A linguagem deve ser acessível, e a resposta não inclui código nem uma implementação final. Se a análise não justificar uma mudança, o ATLAS informa que não recomenda refatorar naquele momento.
 
+Cada sugestão liga a evidência do problema a um resultado verificável, sem atribuir a uma melhoria ganhos que ela não entrega. A técnica é escolhida conforme a linguagem, o paradigma, as convenções, os consumidores e as restrições demonstradas, sem impor uma arquitetura, decomposição ou padrão a cenários diferentes. A análise diferencia mudanças possíveis no próprio arquivo de alterações externas, só apresenta símbolos externos como existentes quando o contexto demonstra suas declarações ou usos compatíveis e separa refatorações de alterações funcionais ou de garantias.
+
+A prioridade considera problemas atuais demonstrados, ganhos e custos concretos; não depende de crescimento ou requisitos futuros quando o benefício já está sustentado. Adiamentos e soluções parciais precisam de um trade-off específico e devem indicar o que permanece pendente. Antes de declarar uma mudança dependente de outros arquivos, a análise avalia uma implementação local completa com os recursos disponíveis. Diagnóstico, síntese e recomendações devem ser coerentes, sem exigir uma refatoração ampla por padrão.
+
 ## Análise rápida
 
 O prompt de quick analysis exige:
@@ -207,6 +216,12 @@ Esse modo ignora histórico, customização e RAG para reduzir ruído e manter s
 
 `AtlasPromptCustomizationService.buildCustomizationBlock` adiciona diretivas complementares quando configuradas.
 
+As preferências globais são persistidas em `custom.systemPrompt`. Atualizações parciais
+preservam os campos não informados e exigem um objeto; patches nulos, escalares ou arrays
+são rejeitados antes da gravação. O bloco só é montado quando `mode` é `custom`, `enabled`
+é `true` e resta texto após a filtragem dos padrões existentes. Essa filtragem e a
+normalização dos espaços não alteram as instruções armazenadas.
+
 No modo local, `AtlasInferenceService` remove mensagens de sistema iniciadas por:
 
 ```text
@@ -217,6 +232,12 @@ Isso evita conflito entre customização global e comportamento local específic
 
 ## Perfil de contexto
 
+`AtlasEditorContextService` preserva o texto coletado do documento ou da seleção e
+formata as referências com as linhas originais do arquivo. Quando uma seleção termina
+na coluna zero de outra linha, aquela linha não faz parte do trecho: ela é excluída
+do intervalo informado e da numeração, inclusive se o conteúdo tiver sido truncado.
+Linhas vazias dentro do intervalo continuam preservadas.
+
 O perfil influencia diretamente a montagem:
 
 - inclui ou remove contexto do editor;
@@ -226,6 +247,12 @@ O perfil influencia diretamente a montagem:
 - define limites do contexto do editor.
 
 Perfis não customizados também aplicam efeitos colaterais na tela de configurações, como RAG, análise estática e contexto local dinâmico.
+
+Na normalização de perfis customizados, campos ausentes herdam os valores do perfil
+de fallback. Isso preserva permissões já configuradas durante a migração de perfis
+incompletos, inclusive o contexto do editor desativado. Limites aceitam números
+inteiros e strings numéricas inteiras; valores fracionários ou malformados usam o
+fallback, e valores inteiros fora da faixa são limitados ao intervalo permitido.
 
 ## Janela histórica
 

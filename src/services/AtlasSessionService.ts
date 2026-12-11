@@ -177,6 +177,7 @@ export class AtlasSessionService {
     if (toSummarize.length === 0) {
       return session;
     }
+    const archiveCutoff = session.lastSummarizedIndex + toSummarize.length;
 
     try {
       const conversationText = toSummarize
@@ -199,14 +200,19 @@ export class AtlasSessionService {
 
       const response = await this.inferenceService.sendChat(summaryMessages);
 
-      const nonSystem = session.messages.filter((m) => m.role !== "system");
-      const archiveCutoff = Math.max(0, nonSystem.length - windowSize);
+      // Inference can finish after new messages, a rename, deletion or a newer summary.
+      const latestSession = this.historyRepository.getSession(sessionId);
+      if (!latestSession) {
+        return session;
+      }
+      if (latestSession.lastSummarizedIndex >= archiveCutoff) {
+        return latestSession;
+      }
+      latestSession.architecturalSummary = response.content.trim();
+      latestSession.lastSummarizedIndex = archiveCutoff;
+      latestSession.updatedAt = new Date().toISOString();
 
-      session.architecturalSummary = response.content.trim();
-      session.lastSummarizedIndex = archiveCutoff;
-      session.updatedAt = new Date().toISOString();
-
-      this.historyRepository.saveSession(session);
+      this.historyRepository.saveSession(latestSession);
 
       console.log(
         `[ATLAS] Summarized ${toSummarize.length} messages for session "${session.title}". New lastSummarizedIndex: ${archiveCutoff}`,
@@ -215,7 +221,7 @@ export class AtlasSessionService {
       console.warn("[ATLAS] Summarization failed silently:", error);
     }
 
-    return this.historyRepository.getSession(sessionId)!;
+    return this.historyRepository.getSession(sessionId) ?? session;
   }
 
   // ── Session list ───────────────────────────────────────────────────────────

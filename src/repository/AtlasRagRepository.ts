@@ -5,6 +5,7 @@ import {
 } from "chromadb";
 import * as fs from "fs";
 import * as path from "path";
+import { randomUUID } from "crypto";
 import * as vscode from "vscode";
 import {
   RagChunkRecord,
@@ -418,8 +419,47 @@ export class AtlasRagRepository {
       name: stagingCollectionName,
     });
 
-    await this.deleteCollection(targetCollectionName);
-    await staging.modify({ name: targetCollectionName });
+    let previous: Awaited<ReturnType<typeof client.getCollection>> | undefined;
+    try {
+      previous = await client.getCollection({ name: targetCollectionName });
+    } catch (error) {
+      if (!this.isNotFoundError(error)) {
+        throw error;
+      }
+    }
+
+    const backupName = `atlas_backup_${randomUUID().replace(/-/g, "")}`;
+    if (previous) {
+      await previous.modify({ name: backupName });
+    }
+
+    try {
+      await staging.modify({ name: targetCollectionName });
+    } catch (error) {
+      if (previous) {
+        try {
+          const backup = await client.getCollection({ name: backupName });
+          await backup.modify({ name: targetCollectionName });
+        } catch (rollbackError) {
+          throw Object.assign(
+            new Error(`Falha ao publicar o índice e restaurar a coleção anterior. O backup foi preservado em "${backupName}".`),
+            { cause: error, rollbackError },
+          );
+        }
+      }
+      throw error;
+    }
+
+    if (previous) {
+      // A cleanup failure must not roll back manifest metadata after successful promotion.
+      await this.deleteCollection(backupName).catch((error) => {
+        console.warn(
+          "[ATLAS RAG] Índice publicado; não foi possível remover a coleção de backup:",
+          backupName,
+          error,
+        );
+      });
+    }
   }
 
   public async collectionExists(collectionName: string): Promise<boolean> {

@@ -1,6 +1,7 @@
 import axios from "axios";
 import * as fs from "fs";
 import * as path from "path";
+import { randomUUID } from "crypto";
 import { Transform } from "stream";
 import { pipeline } from "stream/promises";
 import {
@@ -59,6 +60,8 @@ const EMBEDDING_REQUIRED_FILES = [
 
 const GGUF_SPLIT_PART_PATTERN = /(?:^|[-_.])\d{5}-of-\d{5}\.gguf$/i;
 const GGUF_MTP_TOKEN_PATTERN = /(?:^|[-_.])mtp(?:[-_.]|$)/i;
+
+class ModelDownloadRecoveryError extends Error {}
 
 export function getAtlasGgufCompatibilityError(
   fileName: string,
@@ -268,7 +271,9 @@ export class HuggingFaceModelService {
     onProgress?: (progress: HuggingFaceDownloadProgress) => void,
     signal?: AbortSignal,
   ): Promise<string> {
+    this.throwIfAborted(signal);
     await this.orphanedDownloadsCleanup;
+    this.throwIfAborted(signal);
     const compatibilityError = getAtlasGgufCompatibilityError(fileName);
 
     if (compatibilityError) {
@@ -323,13 +328,18 @@ export class HuggingFaceModelService {
         response.data,
         progressStream,
         fs.createWriteStream(partialPath),
+        { signal },
       );
+      this.throwIfAborted(signal);
       this.validateDownloadedSize(partialPath, totalBytes);
-      await this.replaceFile(partialPath, targetPath);
+      await this.replaceFile(partialPath, targetPath, signal);
       return targetPath;
     } catch (error) {
       await this.deletePartialDownload(partialPath);
 
+      if (error instanceof ModelDownloadRecoveryError) {
+        throw error;
+      }
       if (signal?.aborted || axios.isCancel(error)) {
         throw new Error("Download cancelado.");
       }
@@ -360,7 +370,9 @@ export class HuggingFaceModelService {
     onProgress?: (progress: HuggingFaceDownloadProgress) => void,
     signal?: AbortSignal,
   ): Promise<string> {
+    this.throwIfAborted(signal);
     await this.orphanedDownloadsCleanup;
+    this.throwIfAborted(signal);
     if (!this.isRunnableOnnxFile(fileName)) {
       throw new Error("Apenas arquivos ONNX de embeddings podem ser baixados.");
     }
@@ -451,6 +463,7 @@ export class HuggingFaceModelService {
         });
       }
 
+      this.throwIfAborted(signal);
       await fs.promises.writeFile(
         path.join(stagingDir, "atlas-model.json"),
         JSON.stringify(
@@ -473,12 +486,14 @@ export class HuggingFaceModelService {
         "utf8",
       );
 
-      await this.removePath(modelDir);
-      await fs.promises.rename(stagingDir, modelDir);
+      await this.replaceFile(stagingDir, modelDir, signal);
       return modelDir;
     } catch (error) {
       await this.deletePartialDownload(stagingDir);
 
+      if (error instanceof ModelDownloadRecoveryError) {
+        throw error;
+      }
       if (signal?.aborted || axios.isCancel(error)) {
         throw new Error("Download cancelado.");
       }
@@ -769,9 +784,11 @@ export class HuggingFaceModelService {
         response.data,
         progressStream,
         fs.createWriteStream(partialPath),
+        { signal },
       );
+      this.throwIfAborted(signal);
       this.validateDownloadedSize(partialPath, sizeToValidate);
-      await this.replaceFile(partialPath, targetPath);
+      await this.replaceFile(partialPath, targetPath, signal);
       return downloadedBytes || fs.statSync(targetPath).size;
     } catch (error) {
       await this.deletePartialDownload(partialPath);
@@ -782,8 +799,12 @@ export class HuggingFaceModelService {
   private createProgressTransform(onChunk: (chunkBytes: number) => void): Transform {
     return new Transform({
       transform(chunk: Buffer, _encoding, callback) {
-        onChunk(chunk.length);
-        callback(null, chunk);
+        try {
+          onChunk(chunk.length);
+          callback(null, chunk);
+        } catch (error) {
+          callback(error instanceof Error ? error : new Error(String(error)));
+        }
       },
     });
   }
@@ -874,9 +895,43 @@ export class HuggingFaceModelService {
     }
   }
 
-  private async replaceFile(sourcePath: string, targetPath: string): Promise<void> {
-    await this.removePath(targetPath);
-    await fs.promises.rename(sourcePath, targetPath);
+  private async replaceFile(
+    sourcePath: string,
+    targetPath: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.throwIfAborted(signal);
+    const backupPath = `${targetPath}.backup-${randomUUID()}`;
+    const hadPrevious = fs.existsSync(targetPath);
+    if (hadPrevious) {
+      await fs.promises.rename(targetPath, backupPath);
+    }
+
+    let promoted = false;
+    try {
+      this.throwIfAborted(signal);
+      await fs.promises.rename(sourcePath, targetPath);
+      promoted = true;
+      this.throwIfAborted(signal);
+    } catch (error) {
+      try {
+        if (promoted) {
+          await this.removePath(targetPath);
+        }
+        if (hadPrevious) {
+          await fs.promises.rename(backupPath, targetPath);
+        }
+      } catch {
+        throw new ModelDownloadRecoveryError(
+          `Falha ao recuperar o modelo após a publicação. ${hadPrevious ? `Cópia anterior preservada em: ${backupPath}` : `Modelo parcial em: ${targetPath}`}. Causa: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      throw error;
+    }
+
+    if (hadPrevious) {
+      await this.deletePartialDownload(backupPath);
+    }
   }
 
   private async removePath(targetPath: string): Promise<void> {
@@ -901,9 +956,13 @@ export class HuggingFaceModelService {
       .filter(Boolean)
       .pop();
 
-    return (name || modelId)
+    const safeName = (name || modelId)
       .replace(/[^a-z0-9._-]+/gi, "-")
       .slice(0, 120);
+    if (!safeName || /^\.+$/.test(safeName)) {
+      throw new Error("Nome de diretório do modelo inválido.");
+    }
+    return safeName;
   }
 
   private throwIfAborted(signal?: AbortSignal): void {

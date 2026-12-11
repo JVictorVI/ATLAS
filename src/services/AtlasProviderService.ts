@@ -29,9 +29,26 @@ export class AtlasProviderService {
   }
 
   public saveProviders(providers: ProviderConfig[]): AtlasConfigSchema {
+    if (!Array.isArray(providers)) {
+      throw new Error("Os provedores devem ser uma lista válida.");
+    }
+    const ids = new Set<string>();
+    for (const provider of providers) {
+      this.validateProvider(provider);
+      if (ids.has(provider.id)) {
+        throw new Error(`O provedor "${provider.label}" já existe.`);
+      }
+      ids.add(provider.id);
+    }
+
     const config = this.repository.load();
 
     config.providers = providers;
+    const selectedProviderId = config.llms.selection.cloud.providerId;
+    if (selectedProviderId !== null && !ids.has(selectedProviderId)) {
+      config.llms.selection.cloud.providerId = null;
+      config.llms.selection.cloud.activeModelId = null;
+    }
     config.updatedAt = new Date().toISOString();
 
     this.repository.save(config);
@@ -39,6 +56,7 @@ export class AtlasProviderService {
   }
 
   public addProvider(provider: ProviderConfig): AtlasConfigSchema {
+    this.validateProvider(provider);
     const config = this.repository.load();
     const providers = config.providers ?? [];
 
@@ -58,6 +76,7 @@ export class AtlasProviderService {
     providerId: string,
     partialData: Partial<ProviderConfig>,
   ): AtlasConfigSchema {
+    this.assertObject(partialData);
     const config = this.repository.load();
     const providers = config.providers ?? [];
 
@@ -102,5 +121,18 @@ export class AtlasProviderService {
 
     this.repository.save(config);
     return config;
+  }
+
+  private validateProvider(provider: ProviderConfig): void {
+    this.assertObject(provider);
+    if (typeof provider.id !== "string" || !provider.id.trim()) {
+      throw new Error("O identificador do provedor é inválido.");
+    }
+  }
+
+  private assertObject(value: unknown): void {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      throw new Error("Os dados do provedor devem ser um objeto válido.");
+    }
   }
 }

@@ -140,16 +140,28 @@ export class AtlasContextProfileService {
         30,
         fallback.historyWindowSize,
       ),
-      includeArchitecturalMemory: value.includeArchitecturalMemory === true,
-      includeRagContext: value.includeRagContext === true,
-      includeEditorContext: value.includeEditorContext !== false,
+      includeArchitecturalMemory:
+        value.includeArchitecturalMemory === undefined
+          ? fallback.includeArchitecturalMemory
+          : value.includeArchitecturalMemory === true,
+      includeRagContext:
+        value.includeRagContext === undefined
+          ? fallback.includeRagContext
+          : value.includeRagContext === true,
+      includeEditorContext:
+        typeof value.includeEditorContext === "boolean"
+          ? value.includeEditorContext
+          : fallback.includeEditorContext,
       maxEditorContextCharacters: this.clampInteger(
         value.maxEditorContextCharacters,
         1000,
         100000,
         fallback.maxEditorContextCharacters,
       ),
-      includeStaticAnalysis: value.includeStaticAnalysis === true,
+      includeStaticAnalysis:
+        value.includeStaticAnalysis === undefined
+          ? fallback.includeStaticAnalysis
+          : value.includeStaticAnalysis === true,
       ragTopK: this.clampInteger(value.ragTopK, 1, 30, fallback.ragTopK),
       ragMaxContextCharacters: this.clampInteger(
         value.ragMaxContextCharacters,
@@ -220,7 +232,7 @@ export class AtlasContextProfileService {
   private static isProfileCandidate(
     value: unknown,
   ): value is Partial<AtlasContextProfileSettings> {
-    return typeof value === "object" && value !== null;
+    return typeof value === "object" && value !== null && !Array.isArray(value);
   }
 
   private static clampInteger(
@@ -232,8 +244,8 @@ export class AtlasContextProfileService {
     const parsed =
       typeof value === "number"
         ? value
-        : typeof value === "string"
-          ? Number.parseInt(value, 10)
+        : typeof value === "string" && value.trim()
+          ? Number(value)
           : Number.NaN;
 
     if (!Number.isInteger(parsed)) {

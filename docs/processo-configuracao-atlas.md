@@ -34,6 +34,26 @@ AtlasConfigDefaults.mergeWithDefaults
 
 Isso preserva compatibilidade quando campos novos são adicionados.
 
+Catálogos de provedores com formato inválido são ignorados, e entradas sem identidade
+válida são descartadas individualmente. Os provedores padrão continuam disponíveis e
+as demais preferências são preservadas. A migração dos parâmetros cloud legados ignora
+valores numéricos não finitos.
+
+As atualizações parciais de `AtlasSettingsService` exigem um objeto; valores nulos,
+escalares ou arrays são rejeitados antes da gravação. As demais configurações permanecem
+preservadas quando uma seção é atualizada.
+
+`AtlasModelRegistryService` preserva o ID durante atualizações e valida a janela de
+contexto tanto no cadastro quanto na edição. Parâmetros, metadados e customizações
+são mesclados como objetos; IDs que coincidem com propriedades de objetos continuam
+sendo registros próprios. Remover um registro limpa sua seleção local, sem excluir
+o arquivo do modelo.
+
+`AtlasProviderService` exige catálogos em forma de lista, com IDs válidos e únicos.
+Atualizações parciais preservam o ID do provedor. A remoção individual ou a substituição
+do catálogo limpa o provedor e o modelo cloud selecionados quando aquele ID deixa
+de existir. A seleção local e o modo de execução são preservados.
+
 ## Estrutura de alto nível
 
 ```text

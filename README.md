@@ -40,8 +40,51 @@ O projeto oferece modos diferentes de interação: conversa geral de desenvolvim
 - `docs`: documentação e materiais de modelagem do projeto.
 - `resources`: runtimes e artefatos empacotáveis, incluindo ChromaDB, o runtime privado do Linux e modelos de embeddings quando preparados para distribuição.
 - `scripts`: preparação dos runtimes, download do modelo de embeddings, testes de integração e empacotamento por plataforma.
+- `tests`: testes unitários por módulo, fluxos de integração e ambientes simulados compartilhados.
 
 Configuração, histórico, modelos locais, engines baixadas e dados do RAG são gravados fora da pasta instalada da extensão, sob o `globalStorageUri` do VS Code, salvo quando o usuário escolhe diretórios personalizados.
+
+## Testes automatizados
+
+Execute `npm test` para validar os tipos da extensão e rodar a suíte local. Os
+testes cobrem os 18 módulos de `src/providers/chat/`, os 11 módulos executáveis de
+`src/services/rag/` e seus fluxos públicos, sem abrir o VS Code ou iniciar serviços externos.
+Há também testes por módulo para edição segura de arquivos, credenciais,
+persistência, configurações, sessões, seleção de modelos, inferência, APIs cloud e local,
+ciclo de vida da engine, runtime Chroma, embeddings, downloads, prompts e contenção de caminhos.
+
+Para executar apenas um módulo, use, por exemplo:
+
+```bash
+npm run test:module -- ChatEngineDownloadController
+npm run test:module -- CloudApiService
+npm run test:module -- LocalApiService
+npm run test:module -- AtlasLocalEngineService
+npm run test:module -- AtlasConfigManager
+npm run test:module -- AtlasChromaService
+npm run test:module -- AtlasEmbeddingService
+npm run test:module -- AtlasEngineDownloadService
+npm run test:module -- HuggingFaceModelService
+npm run test:module -- AtlasPromptAssemblyService
+npm run test:module -- AtlasPromptModeResolver
+npm run test:module -- AtlasSystemPromptPolicyService
+npm run test:module -- AtlasContextProfileService
+npm run test:module -- AtlasConfigDefaults
+npm run test:module -- AtlasSettingsService
+npm run test:module -- AtlasModelRegistryService
+npm run test:module -- AtlasProviderService
+npm run test:module -- ChatViewProvider
+npm run test:module -- SecretStorageService
+npm run test:module -- AtlasPromptCustomizationService
+npm run test:module -- AtlasEditorContextService
+# Apenas o serviço RAG e seus módulos
+npm run test:rag
+```
+
+A organização, os demais comandos e os limites da suíte estão no
+[guia de testes automatizados](docs/testes-automatizados.md).
+O [inventário de cobertura por módulo](docs/cobertura-de-testes.md) lista as lacunas
+e a ordem sugerida para as próximas rodadas.
 
 ## Documentação técnica
 

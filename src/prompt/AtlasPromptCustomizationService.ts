@@ -22,6 +22,10 @@ export class AtlasPromptCustomizationService {
   public saveBehaviorConfig(
     input: Partial<AtlasUserBehaviorConfig>,
   ): AtlasUserBehaviorConfig {
+    if (typeof input !== "object" || input === null || Array.isArray(input)) {
+      throw new Error("A customização do prompt deve ser um objeto válido.");
+    }
+
     const current = this.getBehaviorConfig();
 
     const next: AtlasUserBehaviorConfig = {

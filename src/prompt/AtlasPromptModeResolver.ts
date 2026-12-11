@@ -256,15 +256,29 @@ export class AtlasPromptModeResolver {
   }
 
   private hasAnyTerm(question: string, terms: string[]): boolean {
-    return terms.some((term) => question.includes(this.normalize(term)));
+    return terms.some((term) => this.matchesTerm(question, this.normalizeTerm(term)));
   }
 
   private scoreTerms(question: string, terms: string[], weight: number): number {
-    return terms.reduce(
+    const normalizedTerms = [...new Set(terms.map((term) => this.normalizeTerm(term)))];
+    return normalizedTerms.reduce(
       (score, term) =>
-        question.includes(this.normalize(term)) ? score + weight : score,
+        this.matchesTerm(question, term) ? score + weight : score,
       0,
     );
+  }
+
+  private normalizeTerm(term: string): string {
+    // Treat listed accent and simple plural variants as the same signal.
+    return this.normalize(term).replace(/s$/, "");
+  }
+
+  private matchesTerm(question: string, term: string): boolean {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(
+      `(?:^|[^\\p{L}\\p{N}_])${escaped}s?(?=$|[^\\p{L}\\p{N}_])`,
+      "u",
+    ).test(question);
   }
 
   private normalize(text: string): string {

@@ -528,6 +528,7 @@ export class AtlasEngineDownloadService {
   ): Promise<void> {
     this.throwIfDownloadCancelled(signal);
     const engineType = await this.selectEngineTypeForCurrentMachine();
+    this.throwIfDownloadCancelled(signal);
     this.saveSelectedEngineType(engineType);
 
     if (this.isEngineDownloaded(engineType)) {
@@ -565,6 +566,7 @@ export class AtlasEngineDownloadService {
     this.throwIfDownloadCancelled(signal);
     const requestedType =
       engineType ?? (await this.selectEngineTypeForCurrentMachine());
+    this.throwIfDownloadCancelled(signal);
 
     onStatus?.("Consultando os releases recentes do llama.cpp no GitHub...");
 
@@ -656,6 +658,7 @@ export class AtlasEngineDownloadService {
       this.throwIfDownloadCancelled(signal);
 
       onStatus?.("Aplicando a nova versão da engine...");
+      this.throwIfDownloadCancelled(signal);
       this.replaceManagedEngine(
         plan.effectiveType,
         stagingFolder,

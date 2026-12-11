@@ -14,7 +14,9 @@ export class AtlasModelRegistryService {
 
   public getLocalModel(modelId: string): AtlasModelConfig | null {
     const config = this.repository.load();
-    return config.llms.localModels[modelId] ?? null;
+    return Object.prototype.hasOwnProperty.call(config.llms.localModels, modelId)
+      ? config.llms.localModels[modelId] ?? null
+      : null;
   }
 
   public getLocalModels(): AtlasModelConfig[] {
@@ -23,24 +25,34 @@ export class AtlasModelRegistryService {
   }
 
   public upsertModel(model: AtlasModelConfig): AtlasConfigSchema {
-    const config = this.repository.load();
-    const existing = config.llms.localModels[model.id];
+    this.validateModelData(model);
+    if (typeof model.id !== "string" || !model.id.trim()) {
+      throw new Error("O identificador do modelo é inválido.");
+    }
 
-    config.llms.localModels[model.id] = {
-      ...existing,
-      ...model,
-      parameters: {
-        ...(existing?.parameters ?? {}),
-        ...(model.parameters ?? {}),
-      },
-      metadata: {
-        ...(existing?.metadata ?? {}),
-        ...(model.metadata ?? {}),
-        updatedAt: model.metadata?.updatedAt ?? new Date().toISOString(),
-      },
-      custom: {
-        ...(existing?.custom ?? {}),
-        ...(model.custom ?? {}),
+    const config = this.repository.load();
+    const existing = Object.prototype.hasOwnProperty.call(config.llms.localModels, model.id)
+      ? config.llms.localModels[model.id]
+      : undefined;
+
+    config.llms.localModels = {
+      ...config.llms.localModels,
+      [model.id]: {
+        ...existing,
+        ...model,
+        parameters: {
+          ...(existing?.parameters ?? {}),
+          ...(model.parameters ?? {}),
+        },
+        metadata: {
+          ...(existing?.metadata ?? {}),
+          ...(model.metadata ?? {}),
+          updatedAt: model.metadata?.updatedAt ?? new Date().toISOString(),
+        },
+        custom: {
+          ...(existing?.custom ?? {}),
+          ...(model.custom ?? {}),
+        },
       },
     };
 
@@ -53,12 +65,12 @@ export class AtlasModelRegistryService {
     modelId: string,
     partialData: Partial<AtlasModelConfig>,
   ): AtlasConfigSchema {
-    if (partialData.parameters?.contextWindow !== undefined) {
-      validateLocalContextWindow(partialData.parameters.contextWindow);
-    }
+    this.validateModelData(partialData);
 
     const config = this.repository.load();
-    const existing = config.llms.localModels[modelId];
+    const existing = Object.prototype.hasOwnProperty.call(config.llms.localModels, modelId)
+      ? config.llms.localModels[modelId]
+      : undefined;
 
     if (!existing) {
       throw new Error(`Modelo "${modelId}" não encontrado.`);
@@ -67,6 +79,7 @@ export class AtlasModelRegistryService {
     config.llms.localModels[modelId] = {
       ...existing,
       ...partialData,
+      id: modelId,
       parameters: {
         ...existing.parameters,
         ...(partialData.parameters ?? {}),
@@ -99,5 +112,22 @@ export class AtlasModelRegistryService {
     config.updatedAt = new Date().toISOString();
     this.repository.save(config);
     return config;
+  }
+
+  private validateModelData(data: Partial<AtlasModelConfig>): void {
+    if (typeof data !== "object" || data === null || Array.isArray(data)) {
+      throw new Error("Os dados do modelo devem ser um objeto válido.");
+    }
+
+    for (const field of ["parameters", "metadata", "custom"] as const) {
+      const value = data[field];
+      if (value !== undefined && (typeof value !== "object" || value === null || Array.isArray(value))) {
+        throw new Error(`O campo "${field}" do modelo deve ser um objeto válido.`);
+      }
+    }
+
+    if (data.parameters?.contextWindow !== undefined) {
+      validateLocalContextWindow(data.parameters.contextWindow);
+    }
   }
 }

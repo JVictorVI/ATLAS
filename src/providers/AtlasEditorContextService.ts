@@ -50,7 +50,10 @@ export class AtlasEditorContextService {
         source: "selection",
         selection: {
           startLine: selection.start.line + 1,
-          endLine: selection.end.line + 1,
+          endLine:
+            selection.end.character === 0 && selection.end.line > selection.start.line
+              ? selection.end.line
+              : selection.end.line + 1,
         },
       };
     }
@@ -76,11 +79,22 @@ export class AtlasEditorContextService {
       editorContext.source === "selection"
         ? (editorContext.selection?.startLine ?? 1)
         : 1;
+    // Uma seleção até a coluna zero seguinte contém a quebra, mas não aquela linha.
+    const numberCode = (code: string, startLine: number): string => {
+      const codeForNumbering =
+        editorContext.source === "selection" && editorContext.selection
+          ? code
+              .split(/\r\n|\r|\n/)
+              .slice(0, editorContext.selection.endLine - startLine + 1)
+              .join("\n")
+          : code;
+      return addCodeLineNumbers(codeForNumbering, startLine);
+    };
     const numberedCode = editorContext.truncation
       ? editorContext.truncation.segments
-          .map((segment) => addCodeLineNumbers(segment.code, segment.startLine))
+          .map((segment) => numberCode(segment.code, segment.startLine))
           .join(`\n\n${omittedCodeMarker}\n\n`)
-      : addCodeLineNumbers(editorContext.code, firstLine);
+      : numberCode(editorContext.code, firstLine);
     const numberingInstructions = [
       "Os prefixos '<linha> |' indicam as linhas originais do arquivo e não fazem parte do código.",
       "Use esses números ao citar linhas; não renumere os trechos nem atribua conteúdo às linhas omitidas.",

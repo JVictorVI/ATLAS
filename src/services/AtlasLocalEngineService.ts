@@ -27,6 +27,7 @@ export class AtlasLocalEngineService {
   private runningEngineType: "cpu" | "cuda" | "vulkan" | null = null;
   private runningExecutablePath: string | null = null;
   private startupError: Error | null = null;
+  private startupPromise: Promise<void> | null = null;
   private statusListener?: (message: string) => void | Promise<void>;
   private readonly host = "127.0.0.1";
   private readonly port = 8080;
@@ -47,6 +48,25 @@ export class AtlasLocalEngineService {
   public async ensureEngine(
     model: AtlasModelConfig,
     options: LocalEngineStartOptions = {},
+  ): Promise<void> {
+    // All callers wait for readiness before reusing or replacing this process.
+    while (this.startupPromise) {
+      await this.startupPromise;
+    }
+
+    const startup = this.startEngine(model, options);
+    this.startupPromise = startup;
+
+    try {
+      await startup;
+    } finally {
+      this.startupPromise = null;
+    }
+  }
+
+  private async startEngine(
+    model: AtlasModelConfig,
+    options: LocalEngineStartOptions,
   ): Promise<void> {
     if (!model.path || !fs.existsSync(model.path)) {
       throw new Error(

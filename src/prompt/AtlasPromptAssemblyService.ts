@@ -57,9 +57,11 @@ export class AtlasPromptAssemblyService {
     }
 
     // 3. User customization block
-    const customizationBlock = this.customizationService.buildCustomizationBlock();
-    if (customizationBlock && mode !== "quick-analysis") {
-      messages.push({ role: "system", content: customizationBlock });
+    if (mode !== "quick-analysis") {
+      const customizationBlock = this.customizationService.buildCustomizationBlock();
+      if (customizationBlock) {
+        messages.push({ role: "system", content: customizationBlock });
+      }
     }
 
     // 4. Code/analysis context from editor

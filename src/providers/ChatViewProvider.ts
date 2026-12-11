@@ -479,13 +479,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               abortController.abort();
             };
 
-            token.onCancellationRequested(() => {
-              abortDownload();
-            });
+            const cancellationSubscription =
+              token.onCancellationRequested(abortDownload);
             signal?.addEventListener("abort", abortDownload, { once: true });
 
             try {
-              if (signal?.aborted) {
+              if (signal?.aborted || token.isCancellationRequested) {
+                abortDownload();
+              }
+              if (abortController.signal.aborted) {
                 throw new Error("Download cancelado.");
               }
 
@@ -495,7 +497,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 model.format !== "ONNX" &&
                 this.isKnownLocalModelDownloadTarget(fileName);
 
-              if (signal?.aborted) {
+              if (abortController.signal.aborted) {
                 throw new Error("Download cancelado.");
               }
 
@@ -544,6 +546,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               return { targetPath, format: model.format };
             } finally {
               signal?.removeEventListener("abort", abortDownload);
+              cancellationSubscription.dispose();
             }
           },
         );
@@ -883,6 +886,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async ensureConfiguredEngineDownloaded(): Promise<void> {
     if (this.engineDownloadService.isEngineDownloaded()) {
       return;
+    }
+
+    // A preparação em andamento pode instalar uma engine diferente da selecionada.
+    if (this.startupEngineDownloadPromise) {
+      await this.startupEngineDownloadPromise;
+      if (this.engineDownloadService.isEngineDownloaded()) {
+        return;
+      }
     }
 
     await this.ensureEngineDownloadedWithProgress(

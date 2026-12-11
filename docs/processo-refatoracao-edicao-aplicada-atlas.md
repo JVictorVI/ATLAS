@@ -139,7 +139,7 @@ Quando o botão é acionado:
 2. o arquivo aberto é comparado com o `documentUri` armazenado;
 3. o hash SHA-256 do conteúdo atual é comparado com `contentHash`;
 4. se o arquivo mudou, o fluxo é bloqueado e uma nova análise deve ser executada;
-5. a análise arquitetural completa passa a orientar o plano de edição, que deve considerar todas as sugestões concretas aplicáveis com segurança ao arquivo atual e justificar as que não puderem ser aplicadas;
+5. a análise arquitetural completa passa a orientar o plano de edição, que deve considerar todas as sugestões concretas aplicáveis com segurança ao arquivo atual e informar, para cada uma, se foi aplicada, parcialmente aplicada ou não aplicada, com a mudança concreta e eventuais impedimentos ou problemas remanescentes;
 6. o ATLAS segue para a mesma etapa de prévia e confirmação usada na edição direta.
 
 Essa validação evita aplicar uma recomendação antiga sobre uma versão diferente do arquivo.
@@ -181,7 +181,15 @@ O RAG só participa quando `rag.useInCodeEditing === true`, o perfil inclui RAG 
 }
 ```
 
-O prompt exige mudanças pequenas, seguras e limitadas ao arquivo atual. Os campos textuais `summary`, `rationale` e `verification` devem vir em português do Brasil, preservando identificadores, nomes de APIs e comandos técnicos. Para refatorações, o comportamento deve ser preservado. Se não houver alteração segura, o modelo deve retornar `edits: []` e justificar a decisão.
+O prompt exige a menor mudança completa e segura que atenda ao pedido, limitada ao arquivo atual. A técnica é escolhida conforme a linguagem, o paradigma, as convenções e as restrições demonstradas no contexto, sem impor uma arquitetura ou um padrão. O limite de arquivos permite reorganizar o código e introduzir abstrações locais quando a linguagem e o escopo fornecido permitirem; essa possibilidade deve ser avaliada antes de declarar uma mudança inviável.
+
+Na refatoração guiada, cada sugestão é reavaliada a partir da evidência disponível, do resultado verificável esperado e da transformação adequada ao contexto. A análise anterior também pode conter sugestões inadequadas ou premissas não demonstradas. Mudanças de nome, localização ou documentação devem ser avaliadas pelo objetivo que efetivamente atendem, sem comprovar por si só outras melhorias. Uma sugestão bloqueada por contexto ou alterações externas não impede aplicar as demais mudanças independentes.
+
+APIs e símbolos externos só podem ser reutilizados quando suas declarações ou usos compatíveis estiverem demonstrados no código ou no contexto recebido; nomes citados na análise anterior não comprovam sua existência. Novos elementos locais devem ter implementação completa, sem placeholders, implementações fictícias ou referências externas sem suporte no contexto.
+
+Os campos textuais `summary`, `rationale` e `verification` devem vir em português do Brasil, preservando identificadores, nomes de APIs e comandos técnicos. Em refatorações, devem ser identificados e preservados o comportamento observável e a compatibilidade com os consumidores, incluindo contratos públicos, estado, falhas e efeitos externos demonstrados no contexto. Alterações funcionais ou de garantias devem estar sustentadas pelo pedido e pelo contexto, sem acrescentar requisitos alheios ao objetivo. Se não houver alteração segura, o modelo deve retornar `edits: []` e justificar a decisão.
+
+O campo `rationale` registra a situação de cada sugestão, sem apresentar mitigações parciais como soluções completas. `verification` propõe verificações dos critérios de conclusão e do comportamento que precisa ser preservado, adequadas ao tipo de mudança e às ferramentas conhecidas, sem afirmar que foram executadas.
 
 ## Validação do plano
 

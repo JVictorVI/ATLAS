@@ -39,6 +39,7 @@ export class AtlasSettingsService {
     section: K,
     partialData: Partial<AtlasConfigSchema[K]>,
   ): AtlasConfigSchema {
+    this.assertObjectPatch(partialData);
     const current = this.getConfig();
     const currentSection = current[section];
 
@@ -92,6 +93,7 @@ export class AtlasSettingsService {
   public updateLlmDefaults(
     defaults: Partial<AtlasLlmDefaults>,
   ): AtlasConfigSchema {
+    this.assertObjectPatch(defaults);
     const config = this.getConfig();
 
     config.llms.defaults = {
@@ -105,6 +107,7 @@ export class AtlasSettingsService {
   }
 
   public updateCustomRoot(customData: JsonMap): AtlasConfigSchema {
+    this.assertObjectPatch(customData);
     const config = this.getConfig();
 
     config.custom = {
@@ -115,5 +118,11 @@ export class AtlasSettingsService {
     config.updatedAt = new Date().toISOString();
     this.repository.save(config);
     return config;
+  }
+
+  private assertObjectPatch(value: unknown): void {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      throw new Error("Os dados de atualização devem ser um objeto válido.");
+    }
   }
 }

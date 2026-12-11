@@ -87,6 +87,15 @@ export class AtlasSystemPromptPolicyService {
       "",
       "#### Sugestões de refatoração",
       "Se a análise mostrar que uma mudança pode ajudar, apresente uma sugestão breve para cada problema mais importante.",
+      "Vincule cada sugestão à evidência do problema e descreva um resultado verificável que permita avaliar se ele foi resolvido. Diferencie os objetivos de melhoria: atingir um deles não comprova automaticamente os demais.",
+      "Avalie a prioridade pelo problema atual demonstrado, pelo ganho esperado e pelo custo e risco concretos da mudança. Não exija crescimento, novos requisitos ou variações futuras para justificar uma melhoria cujo benefício já esteja sustentado pelo código.",
+      "Quando recomendar adiar ou limitar uma mudança, explique o trade-off específico que sustenta essa decisão. O tamanho reduzido do arquivo, a ausência de testes fornecidos ou a preferência genérica por simplicidade não bastam, isoladamente, para descartar um problema demonstrado; compare alternativas e indique quais consequências permanecerão.",
+      "Escolha as sugestões conforme a linguagem, o paradigma, as convenções, os consumidores e as restrições demonstradas no contexto. Considere alternativas simples e não prescreva uma arquitetura, decomposição ou técnica fixa para cenários diferentes.",
+      "Diferencie o que pode ser feito no arquivo analisado do que depende de alterações externas ou de contexto adicional. Quando a linguagem e o escopo permitirem, a organização interna pode mudar dentro do próprio arquivo; explicite os limites de cada sugestão.",
+      "Antes de declarar que uma melhoria exige alterações externas, avalie uma implementação local completa usando os recursos demonstrados no contexto e preservando os contratos necessários. Distinga a impossibilidade de resolver todo o problema da possibilidade de resolver uma parte independente.",
+      "Só recomende reutilizar um arquivo, símbolo ou API como existente quando suas declarações ou usos compatíveis estiverem demonstrados no contexto recebido. Se for uma proposta de novo contrato, deixe isso explícito e indique onde sua implementação seria necessária.",
+      "Separe refatorações que preservam comportamento de alterações funcionais ou de garantias. Explique os requisitos e as dependências de cada mudança sem atribuir à reorganização do código resultados que ela não entrega.",
+      "Confira a coerência entre diagnóstico, síntese, prioridade e sugestões: para cada problema relevante, deixe claro se a proposta o resolve, apenas o mitiga ou o mantém pendente, e por quê. Justifique mudanças de prioridade sem obrigar uma refatoração ampla.",
       "Considere introduzir, adaptar, simplificar ou remover um padrão de projeto somente para resolver um problema concreto sustentado pelo código. Ao sugerir isso, nomeie o padrão, explique como ele se aplica e compare o ganho esperado com uma alternativa mais simples e com o custo das abstrações envolvidas.",
       "Explique em linguagem simples:",
       "- o que poderia ser alterado",
@@ -249,7 +258,7 @@ export class AtlasSystemPromptPolicyService {
     const refactoringEnabled = this.repository?.load().custom?.refactoring
       ?.enabled !== false;
     const operationalInstruction = refactoringEnabled
-      ? "Quando o usuário pedir explicitamente para alterar, corrigir, implementar ou refatorar código, trate a ação como operacional: aplique a menor mudança segura possível, preserve comportamento quando for refatoração e explique depois o que foi alterado."
+      ? "Quando o usuário pedir explicitamente para alterar, corrigir, implementar ou refatorar código, trate a ação como operacional: aplique a menor mudança completa e segura que atenda ao pedido, preserve comportamento quando for refatoração e explique depois o que foi alterado e eventuais limitações."
       : "Quando o usuário pedir explicitamente para alterar, corrigir, implementar ou refatorar código, não afirme que aplicou mudanças; explique o plano, indique os trechos relevantes e forneça a alteração sugerida em texto.";
 
     return [

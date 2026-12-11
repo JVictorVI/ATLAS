@@ -37,6 +37,8 @@ export class CloudApiService {
     onChunk?: (chunk: string) => void,
     options?: { signal?: AbortSignal },
   ): Promise<AtlasCloudChatResponse> {
+    this.throwIfAborted(options?.signal);
+
     const config = this.configManager.getConfig();
 
     if (!this.configManager.isCloudMode()) {
@@ -56,6 +58,8 @@ export class CloudApiService {
     const { provider, modelId } = resolved;
     const apiKey = await this.apiKeyManager.getRawKey(provider.id);
 
+    this.throwIfAborted(options?.signal);
+
     if (!apiKey) {
       throw new Error(
         `Nenhuma chave cadastrada para o provedor "${provider.label}".`,
@@ -74,8 +78,11 @@ export class CloudApiService {
           modelId,
           apiKey,
           cloudConfigs.maxTokens,
+          options?.signal,
         )
       : undefined;
+
+    this.throwIfAborted(options?.signal);
 
     switch (providerKind) {
       case "claude":
@@ -289,93 +296,23 @@ export class CloudApiService {
         signal,
       );
 
-    // --- Lógica de Processamento de Stream (SSE) CORRIGIDA ---
     if (isStreaming) {
-      if (!response.body) {
-        throw new Error(
-          "O provedor não retornou um corpo de resposta para streaming.",
-        );
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
       let fullContent = "";
-      let buffer = "";
       let finishReason: string | undefined;
-      let abortRequested = signal?.aborted === true;
 
-      const abortStream = () => {
-        abortRequested = true;
-        void reader.cancel().catch(() => undefined);
-      };
+      await this.readJsonSse(response, signal, (event) => {
+        const choice = event?.choices?.[0];
+        const textChunk = choice?.delta?.content;
 
-      if (abortRequested) {
-        throw this.createAbortError();
-      }
-
-      signal?.addEventListener("abort", abortStream, { once: true });
-
-      try {
-        let isStreamFinished = false;
-
-        while (!isStreamFinished) {
-          if (abortRequested) {
-            throw this.createAbortError();
-          }
-
-          const { done, value } = await reader.read();
-
-          if (abortRequested) {
-            throw this.createAbortError();
-          }
-
-          if (done) {
-            break;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-
-          buffer = lines.pop() || "";
-
-          for (const line of lines) {
-            const trimmedLine = line.trim();
-            if (!trimmedLine.startsWith("data: ")) {
-              continue;
-            }
-
-            const dataStr = trimmedLine.slice(6).trim();
-            if (!dataStr) {
-              continue;
-            }
-
-            if (dataStr === "[DONE]") {
-              isStreamFinished = true;
-              break;
-            }
-
-            try {
-              const parsed = JSON.parse(dataStr);
-              const choice = parsed?.choices?.[0];
-              const textChunk = choice?.delta?.content || "";
-
-              if (typeof choice?.finish_reason === "string") {
-                finishReason = choice.finish_reason;
-              }
-
-              if (textChunk) {
-                fullContent += textChunk;
-                onChunk?.(textChunk);
-              }
-            } catch {
-              // Ignora fragmentos incompletos/parciais do SSE.
-            }
-          }
+        if (typeof choice?.finish_reason === "string") {
+          finishReason = choice.finish_reason;
         }
-      } finally {
-        signal?.removeEventListener("abort", abortStream);
-        reader.releaseLock();
-      }
+
+        if (typeof textChunk === "string" && textChunk) {
+          fullContent += textChunk;
+          onChunk?.(textChunk);
+        }
+      });
 
       if (!fullContent.trim()) {
         throw new Error("O provedor retornou uma resposta vazia.");
@@ -595,6 +532,7 @@ export class CloudApiService {
     modelId: string,
     apiKey: string,
     configuredMaxTokens: number,
+    signal?: AbortSignal,
   ): Promise<number> {
     const fallback = this.normalizePositiveInteger(configuredMaxTokens, 2048);
 
@@ -606,7 +544,7 @@ export class CloudApiService {
 
     if (!this.cloudMaxTokensCache.has(cacheKey)) {
       try {
-        const models = await this.getModelsForProvider(provider, apiKey);
+        const models = await this.getModelsForProvider(provider, apiKey, signal);
         const selectedModel = models.find(
           (model) => model.id === modelId || model.label === modelId,
         );
@@ -619,6 +557,7 @@ export class CloudApiService {
 
         this.cloudMaxTokensCache.set(cacheKey, maxTokens);
       } catch {
+        this.throwIfAborted(signal);
         this.cloudMaxTokensCache.set(cacheKey, null);
       }
     }
@@ -1022,6 +961,8 @@ export class CloudApiService {
       void reader.cancel().catch(() => undefined);
     };
     const processLine = (line: string) => {
+      this.throwIfAborted(signal);
+
       const trimmedLine = line.trim();
 
       if (!trimmedLine.startsWith("data:")) {
@@ -1048,6 +989,7 @@ export class CloudApiService {
       }
 
       onEvent(event);
+      this.throwIfAborted(signal);
     };
 
     signal?.addEventListener("abort", abortStream, { once: true });
@@ -1236,25 +1178,29 @@ export class CloudApiService {
   private async getModelsForProvider(
     provider: ProviderConfig,
     apiKey: string,
+    signal?: AbortSignal,
   ): Promise<AtlasModelSummary[]> {
+    this.throwIfAborted(signal);
+
     const providerKind = this.getProviderKind(provider);
 
     switch (providerKind) {
       case "claude":
-        return this.getClaudeModels(provider, apiKey);
+        return this.getClaudeModels(provider, apiKey, signal);
 
       case "gemini":
-        return this.getGeminiModels(provider, apiKey);
+        return this.getGeminiModels(provider, apiKey, signal);
 
       case "openai-compatible":
       default:
-        return this.getOpenAiCompatibleModels(provider, apiKey);
+        return this.getOpenAiCompatibleModels(provider, apiKey, signal);
     }
   }
 
   private async getOpenAiCompatibleModels(
     provider: ProviderConfig,
     apiKey: string,
+    signal?: AbortSignal,
   ): Promise<AtlasModelSummary[]> {
     const baseUrl = provider.baseUrl.replace(/\/+$/, "");
     const endpoint = `${baseUrl}/models`;
@@ -1264,9 +1210,12 @@ export class CloudApiService {
       headers: {
         Authorization: `Bearer ${apiKey}`,
       },
+      signal,
     });
 
     const json = (await this.safeReadJson(response)) as ModelsApiResponse;
+
+    this.throwIfAborted(signal);
 
     if (!response.ok) {
       this.handleApiError(response, json);
@@ -1297,6 +1246,7 @@ export class CloudApiService {
   private async getClaudeModels(
     provider: ProviderConfig,
     apiKey: string,
+    signal?: AbortSignal,
   ): Promise<AtlasModelSummary[]> {
     const baseUrl = provider.baseUrl.replace(/\/+$/, "");
     let afterId: string | null = null;
@@ -1319,12 +1269,15 @@ export class CloudApiService {
             "x-api-key": apiKey,
             "anthropic-version": "2023-06-01",
           },
+          signal,
         },
       );
 
       const json = (await this.safeReadJson(
         response,
       )) as ClaudeModelsApiResponse;
+
+      this.throwIfAborted(signal);
 
       if (!response.ok) {
         this.handleApiError(response, json);
@@ -1353,6 +1306,7 @@ export class CloudApiService {
   private async getGeminiModels(
     provider: ProviderConfig,
     apiKey: string,
+    signal?: AbortSignal,
   ): Promise<AtlasModelSummary[]> {
     const baseUrl = provider.baseUrl.replace(/\/+$/, "");
     let pageToken: string | null = null;
@@ -1375,12 +1329,15 @@ export class CloudApiService {
           headers: {
             "Content-Type": "application/json",
           },
+          signal,
         },
       );
 
       const json = (await this.safeReadJson(
         response,
       )) as GeminiModelsApiResponse;
+
+      this.throwIfAborted(signal);
 
       if (!response.ok) {
         this.handleApiError(response, json);
