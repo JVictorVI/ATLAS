@@ -46,6 +46,11 @@ export function buildArchitectureRagQueries(
       end = symbolEnd ?? (lineEnd >= minimumEnd ? lineEnd : maxEnd);
     }
 
+    const previous = normalized.charCodeAt(end - 1);
+    const next = normalized.charCodeAt(end);
+    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      end--;
+    }
     const chunk = normalized.slice(start, end).trim();
     if (chunk) {
       queries.push(chunk);

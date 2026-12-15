@@ -4,6 +4,7 @@ export const omittedCodeMarker =
   "/* ... conteúdo omitido pelo perfil de contexto ... */";
 
 export function addCodeLineNumbers(code: string, firstLine = 1): string {
+  validateFirstLine(firstLine);
   const lines = code.split(/\r\n|\r|\n/);
   const width = String(firstLine + lines.length - 1).length;
 
@@ -19,6 +20,10 @@ export function truncateCodeContext(
   maxCharacters: number,
   firstLine = 1,
 ): { code: string; segments: AtlasCodeContextSegment[] } {
+  validateFirstLine(firstLine);
+  if (!Number.isSafeInteger(maxCharacters) || maxCharacters < 0) {
+    throw new Error("O limite de caracteres deve ser um inteiro não negativo.");
+  }
   if (code.length <= maxCharacters) {
     return { code, segments: [{ code, startLine: firstLine }] };
   }
@@ -27,18 +32,19 @@ export function truncateCodeContext(
   const available = Math.max(0, maxCharacters - marker.length);
 
   if (available <= 0) {
-    const content = code.slice(0, maxCharacters);
+    const end = splitsCharacterPair(code, maxCharacters) ? maxCharacters - 1 : maxCharacters;
+    const content = code.slice(0, end);
     return { code: content, segments: [{ code: content, startLine: firstLine }] };
   }
 
   let headEnd = Math.ceil(available * 0.65);
   let tailStart = code.length - (available - headEnd);
 
-  // Keep CRLF pairs intact when a character limit cuts through a line ending.
-  if (code[headEnd - 1] === "\r" && code[headEnd] === "\n") {
+  // Preserve CRLF and UTF-16 surrogate pairs at both excerpt boundaries.
+  if (splitsCharacterPair(code, headEnd)) {
     headEnd -= 1;
   }
-  if (code[tailStart - 1] === "\r" && code[tailStart] === "\n") {
+  if (splitsCharacterPair(code, tailStart)) {
     tailStart += 1;
   }
 
@@ -57,4 +63,17 @@ export function truncateCodeContext(
     code: segments.map((segment) => segment.code).join(marker),
     segments,
   };
+}
+
+function validateFirstLine(firstLine: number): void {
+  if (!Number.isSafeInteger(firstLine) || firstLine < 1) {
+    throw new Error("A linha inicial deve ser um inteiro positivo válido.");
+  }
+}
+
+function splitsCharacterPair(code: string, index: number): boolean {
+  const previous = code.charCodeAt(index - 1);
+  const next = code.charCodeAt(index);
+  return (previous === 13 && next === 10) ||
+    (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff);
 }

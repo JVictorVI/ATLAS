@@ -27,7 +27,7 @@ export class AtlasQuickAnalysisService {
   ): Promise<AtlasQuickIssue[]> {
     this.throwIfAborted(signal);
 
-    const structureSummary = await this.buildOptionalStructureSummary(document);
+    const structureSummary = await this.buildOptionalStructureSummary(document, signal);
 
     this.throwIfAborted(signal);
 
@@ -45,6 +45,7 @@ export class AtlasQuickAnalysisService {
       hasCodeContext: true,
     });
 
+    this.throwIfAborted(signal);
     const response = await this.inferenceService.sendChat(
       promptResult.messages,
       undefined,
@@ -100,12 +101,14 @@ export class AtlasQuickAnalysisService {
 
   private async buildOptionalStructureSummary(
     document: vscode.TextDocument,
+    signal?: AbortSignal,
   ): Promise<string> {
     if (!this.configManager.isStaticAnalysisEnabledFor("quick-analysis")) {
       return "Coleta estática desativada para a análise rápida nas configurações do ATLAS.";
     }
 
     const structure = await this.documentStructureService.collect(document);
+    this.throwIfAborted(signal);
     const summaries = [this.documentStructureService.buildSummary(structure)];
 
     if (this.configManager.getStaticAnalysisConfig().includeDiagnostics) {
@@ -124,6 +127,7 @@ export class AtlasQuickAnalysisService {
 
     const summary = summaries.join("\n\n");
 
+    this.throwIfAborted(signal);
     console.log("[ATLAS] Análise estática gerada (análise rápida):\n", summary);
 
     return summary;
@@ -148,25 +152,25 @@ export class AtlasQuickAnalysisService {
     }
 
     return parsed
-      .filter((item) => item && typeof item === "object")
+      .filter((item) => item && typeof item === "object" && !Array.isArray(item))
       .map((item) => ({
-        startLine: Number((item as any).startLine),
-        endLine: Number((item as any).endLine),
+        startLine: this.normalizeLineNumber((item as any).startLine),
+        endLine: this.normalizeLineNumber((item as any).endLine),
         severity: this.normalizeSeverity((item as any).severity),
         category: this.normalizeCategory((item as any).category),
-        message: String((item as any).message ?? "").trim(),
-        impact: String(
+        message: this.normalizeText((item as any).message),
+        impact: this.normalizeText(
           (item as any).impact ??
             (item as any).problem ??
             (item as any).consequence ??
             "",
-        ).trim(),
-        suggestion: String(
+        ),
+        suggestion: this.normalizeText(
           (item as any).suggestion ??
             (item as any).recommendation ??
             (item as any).fix ??
             "",
-        ).trim(),
+        ),
       }))
       .filter((item): item is AtlasQuickIssue => {
         return (
@@ -212,7 +216,7 @@ export class AtlasQuickAnalysisService {
       critical: "high",
     };
 
-    return aliases[normalized] ?? null;
+    return Object.prototype.hasOwnProperty.call(aliases, normalized) ? aliases[normalized] : null;
   }
 
   private normalizeCategory(value: unknown): AtlasQuickIssueCategory | null {
@@ -273,11 +277,24 @@ export class AtlasQuickAnalysisService {
       duplicação: "maintainability",
     };
 
-    return aliases[normalized] ?? null;
+    return Object.prototype.hasOwnProperty.call(aliases, normalized) ? aliases[normalized] : null;
+  }
+
+  private normalizeLineNumber(value: unknown): number {
+    if (typeof value === "number") {
+      return value;
+    }
+    return typeof value === "string" && /^\d+$/.test(value.trim())
+      ? Number(value)
+      : Number.NaN;
+  }
+
+  private normalizeText(value: unknown): string {
+    return typeof value === "string" ? value.trim() : "";
   }
 
   private normalizeClassifierToken(value: unknown): string {
-    return String(value ?? "")
+    return this.normalizeText(value)
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()

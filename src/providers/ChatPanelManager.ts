@@ -40,7 +40,13 @@ export class ChatPanelManager {
 
     for (const panel of panels) {
       if (panel) {
-        void panel.webview.postMessage(message);
+        try {
+          void Promise.resolve(panel.webview.postMessage(message)).catch((error) => {
+            console.error("[ATLAS] Erro ao enviar mensagem ao painel:", error);
+          });
+        } catch (error) {
+          console.error("[ATLAS] Erro ao enviar mensagem ao painel:", error);
+        }
       }
     }
   }
@@ -75,6 +81,7 @@ export class ChatPanelManager {
         "library",
       ),
       vscode.Uri.joinPath(this.context.extensionUri, "src", "webview", "atlas"),
+      vscode.Uri.joinPath(this.context.extensionUri, "src", "webview", "shared"),
     ];
   }
 
@@ -135,7 +142,9 @@ export class ChatPanelManager {
 
     this.setPanelByGroup(panelGroup, panel);
 
-    void this.apiKeyManager.sendCredentialsToWebview(panel.webview);
+    void this.apiKeyManager.sendCredentialsToWebview(panel.webview).catch((error) => {
+      console.error("[ATLAS] Erro ao enviar credenciais ao painel:", error);
+    });
   }
 
   public openSearchModelDetails(modelId: string): void {
@@ -284,7 +293,7 @@ export class ChatPanelManager {
       .replace(/{{codiconsUri}}/g, codiconsUri)
       .replace(/{{huggingFaceIconUri}}/g, huggingFaceIconUri)
       .replace(/{{markedUri}}/g, markedUri)
-      .replace(/{{initialSearchModelId}}/g, initialSearchModelId);
+      .replace(/{{initialSearchModelId}}/g, () => initialSearchModelId);
 
     return html;
   }
@@ -313,6 +322,7 @@ export class ChatPanelManager {
   ): string {
     const scriptsByView: Record<string, string[]> = {
       chat: [
+        "../shared/download-view.js",
         "scripts/state.js",
         "scripts/sidebar.js",
         "scripts/navigation.js",
@@ -365,6 +375,7 @@ export class ChatPanelManager {
         "scripts/script.js",
       ],
       search: [
+        "../shared/download-view.js",
         "scripts/state.js",
         "scripts/dom-utils.js",
         "scripts/model-utils.js",

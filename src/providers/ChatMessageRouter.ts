@@ -89,6 +89,12 @@ export class ChatMessageRouter {
   }
 
   public async handle(data: any, webview: vscode.Webview): Promise<void> {
+    if (
+      typeof data !== "object" || data === null || Array.isArray(data) ||
+      typeof data.type !== "string"
+    ) {
+      return;
+    }
     if (data.type === "requestModels") {
       this.deps.sendModelsToWebview(webview);
       return;

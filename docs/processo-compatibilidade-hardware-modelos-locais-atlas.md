@@ -1,6 +1,6 @@
 # Processo de compatibilidade de hardware para modelos locais no ATLAS
 
-Atualizado em 3 de setembro de 2026.
+Atualizado em 11 de dezembro de 2026.
 
 Este documento descreve como o ATLAS avalia a compatibilidade entre uma variante de modelo local disponível no repositório Hugging Face e o hardware da máquina do usuário.
 
@@ -41,6 +41,25 @@ No Windows, o ATLAS tenta usar:
 - `Win32_LogicalDisk` para espaço livre.
 
 No Linux, o ATLAS tenta usar `lspci`, `nvidia-smi` e informações em `/sys/class/drm`.
+
+A coleta compartilha uma operação entre chamadas concorrentes e guarda o resultado
+em cache. Cada chamada recebe uma cópia independente. `clearCache()` invalida o
+resultado e a coleta pendente; requisições antigas podem terminar para seus próprios
+chamadores, mas não voltam a preencher o cache invalidado.
+
+No Windows, o registro prefere NVIDIA, AMD e Intel, nessa ordem, e a maior capacidade
+entre adaptadores da mesma prioridade. Os valores positivos e finitos são usados
+para VRAM; leituras inválidas ficam indisponíveis. Uma GPU de outro fornecedor não
+pode assumir a capacidade do registro apenas por aparecer no WMI. Quando o fallback
+é WMI, usa-se o adaptador preferido e sua capacidade, com descarte dos adaptadores
+de exibição básica/remota e da faixa que parece truncada em aproximadamente 4 GB.
+O resultado válido de `nvidia-smi` mantém nome e memória juntos, inclusive no Linux;
+a capacidade de múltiplas GPUs retornadas pelo comando continua sendo somada.
+
+A consulta de espaço livre do Windows mantém `storageType` como `UNKNOWN`.
+[`MediaType` de `Win32_LogicalDisk`](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-logicaldisk)
+descreve a mídia lógica e não distingue SSD de HDD. A classificação anterior com
+os valores 3/4 foi removida; identificar a tecnologia física exige outra consulta.
 
 RAM, CPU e VRAM são usadas internamente para o cálculo. O armazenamento livre ainda pode ser coletado e enviado no payload geral de hardware, mas não participa do veredito de compatibilidade do modelo.
 

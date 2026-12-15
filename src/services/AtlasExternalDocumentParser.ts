@@ -74,7 +74,9 @@ export class AtlasExternalDocumentParser {
   public async parse(
     uri: vscode.Uri,
     bytes: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<AtlasParsedExternalDocument> {
+    this.throwIfAborted(signal);
     const extension = path.extname(uri.fsPath).toLowerCase();
     const displayName = path.basename(uri.fsPath);
     const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -82,22 +84,23 @@ export class AtlasExternalDocumentParser {
 
     if (extension === ".pdf") {
       const parts: string[] = [];
-      for await (const section of this.parseSections(uri, bytes)) {
+      for await (const section of this.parseSections(uri, bytes, signal)) {
         parts.push(section.content);
       }
       content = parts.join("\n\n");
     } else if (extension === ".docx") {
-      content = await this.extractDocxText(buffer);
+      content = await this.extractDocxText(buffer, signal);
     } else if (extension === ".pptx") {
-      content = await this.extractPptxText(buffer);
+      content = await this.extractPptxText(buffer, signal);
     } else if (extension === ".xlsx") {
-      content = await this.extractXlsxText(buffer);
+      content = await this.extractXlsxText(buffer, signal);
     } else if (AtlasExternalDocumentParser.textExtensions.has(extension)) {
       content = this.extractPlainText(buffer, extension);
     } else {
       throw new Error(`Tipo de arquivo nao suportado: ${extension || "sem extensao"}.`);
     }
 
+    this.throwIfAborted(signal);
     const normalized = this.normalizeContent(content);
 
     if (!normalized) {
@@ -119,7 +122,7 @@ export class AtlasExternalDocumentParser {
   ): AsyncGenerator<AtlasParsedExternalDocument> {
     this.throwIfAborted(signal);
     if (path.extname(uri.fsPath).toLowerCase() !== ".pdf") {
-      const parsed = await this.parse(uri, bytes);
+      const parsed = await this.parse(uri, bytes, signal);
       this.throwIfAborted(signal);
       yield parsed;
       return;
@@ -128,15 +131,23 @@ export class AtlasExternalDocumentParser {
     const pdf = require("pdf-parse/lib/pdf.js/v1.10.100/build/pdf.js") as PdfRuntime;
     pdf.disableWorker = true;
     const loading = pdf.getDocument(bytes);
+    let onAbort!: () => void;
+    const cancellation = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(this.createAbortError());
+    });
+    const wait = <T>(pending: Promise<T>): Promise<T> =>
+      signal ? Promise.race([pending, cancellation]) : pending;
+    signal?.addEventListener("abort", onAbort, { once: true });
     let hasText = false;
     try {
-      const document = await loading.promise;
+      this.throwIfAborted(signal);
+      const document = await wait(loading.promise);
       for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
         this.throwIfAborted(signal);
-        const page = await document.getPage(pageNumber);
+        const page = await wait(document.getPage(pageNumber));
         let content: string;
         try {
-          content = this.normalizeContent(await this.extractPdfPageText(page));
+          content = this.normalizeContent(await wait(this.extractPdfPageText(page)));
         } finally {
           page.cleanup();
         }
@@ -152,10 +163,12 @@ export class AtlasExternalDocumentParser {
           };
         }
       }
+      this.throwIfAborted(signal);
       if (!hasText) {
         throw new Error("Nenhum texto extraivel foi encontrado no arquivo.");
       }
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       await loading.destroy();
     }
   }
@@ -179,14 +192,19 @@ export class AtlasExternalDocumentParser {
 
   private throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) {
-      const error = new Error("Extração do documento cancelada.");
-      error.name = "AbortError";
-      throw error;
+      throw this.createAbortError();
     }
   }
 
-  private async extractDocxText(buffer: Buffer): Promise<string> {
+  private createAbortError(): Error {
+    const error = new Error("Extração do documento cancelada.");
+    error.name = "AbortError";
+    return error;
+  }
+
+  private async extractDocxText(buffer: Buffer, signal?: AbortSignal): Promise<string> {
     const zip = await JSZip.loadAsync(buffer);
+    this.throwIfAborted(signal);
     const entries = Object.keys(zip.files)
       .filter((entry) =>
         /^word\/(document|footnotes|endnotes|comments|header\d+|footer\d+)\.xml$/i.test(
@@ -197,6 +215,7 @@ export class AtlasExternalDocumentParser {
     const parts: string[] = [];
 
     for (const entry of entries) {
+      this.throwIfAborted(signal);
       const file = zip.file(entry);
 
       if (!file) {
@@ -204,7 +223,8 @@ export class AtlasExternalDocumentParser {
       }
 
       const xml = await file.async("string");
-      const text = this.extractWordText(xml);
+      this.throwIfAborted(signal);
+      const text = this.extractParagraphText(xml);
 
       if (text) {
         parts.push(text);
@@ -214,14 +234,16 @@ export class AtlasExternalDocumentParser {
     return parts.join("\n\n");
   }
 
-  private async extractPptxText(buffer: Buffer): Promise<string> {
+  private async extractPptxText(buffer: Buffer, signal?: AbortSignal): Promise<string> {
     const zip = await JSZip.loadAsync(buffer);
+    this.throwIfAborted(signal);
     const slides = Object.keys(zip.files)
       .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/i.test(entry))
       .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
     const parts: string[] = [];
 
     for (let index = 0; index < slides.length; index += 1) {
+      this.throwIfAborted(signal);
       const file = zip.file(slides[index]);
 
       if (!file) {
@@ -229,7 +251,8 @@ export class AtlasExternalDocumentParser {
       }
 
       const xml = await file.async("string");
-      const text = this.extractXmlTextNodes(xml).join("\n").trim();
+      this.throwIfAborted(signal);
+      const text = this.extractParagraphText(xml);
 
       if (text) {
         parts.push(`Slide ${index + 1}\n${text}`);
@@ -239,15 +262,18 @@ export class AtlasExternalDocumentParser {
     return parts.join("\n\n");
   }
 
-  private async extractXlsxText(buffer: Buffer): Promise<string> {
+  private async extractXlsxText(buffer: Buffer, signal?: AbortSignal): Promise<string> {
     const zip = await JSZip.loadAsync(buffer);
+    this.throwIfAborted(signal);
     const sharedStrings = await this.extractSharedStrings(zip);
+    this.throwIfAborted(signal);
     const sheets = Object.keys(zip.files)
       .filter((entry) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(entry))
       .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
     const parts: string[] = [];
 
     for (let index = 0; index < sheets.length; index += 1) {
+      this.throwIfAborted(signal);
       const file = zip.file(sheets[index]);
 
       if (!file) {
@@ -255,6 +281,7 @@ export class AtlasExternalDocumentParser {
       }
 
       const xml = await file.async("string");
+      this.throwIfAborted(signal);
       const text = this.extractSheetText(xml, sharedStrings);
 
       if (text) {
@@ -283,9 +310,11 @@ export class AtlasExternalDocumentParser {
     return raw;
   }
 
-  private extractWordText(xml: string): string {
+  private extractParagraphText(xml: string): string {
     return xml
-      .split(/<\/w:p>/gi)
+      .replace(/<(?:w|a):tab\b[^>]*\/>/gi, "<w:t>\t</w:t>")
+      .replace(/<(?:w|a):(?:br|cr)\b[^>]*\/>/gi, "<w:t>\n</w:t>")
+      .split(/<\/(?:w|a):p>/gi)
       .map((paragraph) => this.extractXmlTextNodes(paragraph).join("").trim())
       .filter(Boolean)
       .join("\n");
@@ -310,15 +339,24 @@ export class AtlasExternalDocumentParser {
 
     return rows
       .map((rowMatch) => {
-        const cells = Array.from(
-          rowMatch[0].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/gi),
-        )
-          .map((cellMatch) =>
-            this.extractCellValue(cellMatch[1], cellMatch[2], sharedStrings),
-          )
-          .filter(Boolean);
-
-        return cells.join("\t").trim();
+        const cells: string[] = [];
+        for (const match of rowMatch[0].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi)) {
+          const reference = this.getXmlAttribute(match[1], "r");
+          const letters = /^([a-z]+)\d+$/i.exec(reference)?.[1];
+          let column = cells.length;
+          if (letters) {
+            column = 0;
+            for (const letter of letters.toUpperCase()) {
+              column = column * 26 + letter.charCodeAt(0) - 64;
+              if (column > 16_384) { break; }
+            }
+            column--;
+          }
+          if (column < 0 || column >= 16_384) { continue; }
+          while (cells.length <= column) { cells.push(""); }
+          cells[column] = this.extractCellValue(match[1], match[2] ?? "", sharedStrings);
+        }
+        return cells.join("\t").replace(/\t+$/g, "");
       })
       .filter(Boolean)
       .join("\n");
@@ -332,8 +370,9 @@ export class AtlasExternalDocumentParser {
     const type = this.getXmlAttribute(attributes, "t");
 
     if (type === "s") {
-      const index = Number.parseInt(this.extractXmlNodeValue(body, "v"), 10);
-      return Number.isInteger(index) ? sharedStrings[index] ?? "" : "";
+      const value = this.extractXmlNodeValue(body, "v");
+      const index = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+      return Number.isSafeInteger(index) ? sharedStrings[index] ?? "" : "";
     }
 
     if (type === "inlineStr") {
@@ -372,13 +411,16 @@ export class AtlasExternalDocumentParser {
 
   private getXmlAttribute(attributes: string, name: string): string {
     const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const match = new RegExp(`${escapedName}="([^"]*)"`, "i").exec(attributes);
-    return match ? this.decodeXmlEntities(match[1]) : "";
+    const match = new RegExp(`(?:^|\\s)${escapedName}\\s*=\\s*(['"])([\\s\\S]*?)\\1`, "i").exec(attributes);
+    return match ? this.decodeXmlEntities(match[2]) : "";
   }
 
   private decodeBuffer(buffer: Buffer): string {
     if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
       return buffer.subarray(2).toString("utf16le");
+    }
+    if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+      return new TextDecoder("utf-16be").decode(buffer.subarray(2));
     }
 
     if (this.looksLikeUtf16Le(buffer)) {
@@ -406,18 +448,14 @@ export class AtlasExternalDocumentParser {
   }
 
   private decodeXmlEntities(value: string): string {
-    return value
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'")
-      .replace(/&amp;/g, "&")
-      .replace(/&#(\d+);/g, (_, code: string) =>
-        String.fromCodePoint(Number.parseInt(code, 10)),
-      )
-      .replace(/&#x([0-9a-f]+);/gi, (_, code: string) =>
-        String.fromCodePoint(Number.parseInt(code, 16)),
-      );
+    const named: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+    return value.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (entity, code: string) => {
+      if (!code.startsWith("#")) { return named[code.toLowerCase()]; }
+      const point = /^#x/i.test(code) ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1));
+      return Number.isSafeInteger(point) && point >= 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
+        ? String.fromCodePoint(point)
+        : entity;
+    });
   }
 
   private normalizeContent(content: string): string {

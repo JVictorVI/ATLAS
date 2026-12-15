@@ -765,20 +765,22 @@ function syncModelCardDownloads() {
     return;
   }
 
-  let needsRerender = false;
-
   modelList.querySelectorAll(".model-card").forEach((card) => {
-    const download = getActiveDownloadForModel(card.getAttribute("data-id"));
-    const element = card.querySelector("[data-model-download]");
+    const modelId = card.getAttribute("data-id");
+    const download = getActiveDownloadForModel(modelId);
+    let element = card.querySelector("[data-model-download]");
 
-    if (Boolean(download) !== Boolean(element)) {
-      needsRerender = true;
+    if (!download) {
+      element?.remove();
       return;
     }
-
-    if (!download || !element) {
-      return;
+    if (!element) {
+      card.querySelector(".model-card-info")?.insertAdjacentHTML(
+        "beforeend", renderModelCardDownload({ id: modelId }),
+      );
+      element = card.querySelector("[data-model-download]");
     }
+    if (!element) { return; }
 
     const percent = Math.min(100, Math.max(0, Number(download.percent) || 0));
     const bar = element.querySelector(".model-card-download-bar");
@@ -788,13 +790,8 @@ function syncModelCardDownloads() {
     }
 
     element.title = `${getDownloadStatusLabel(download.state)} ${Math.round(percent)}%`;
+    element.className = `model-card-download download-state-${download.state}`;
   });
-
-  if (needsRerender) {
-    const scrollTop = modelList.scrollTop;
-    renderSearchModelCards();
-    modelList.scrollTop = scrollTop;
-  }
 }
 
 function renderDownloadsToggle() {
@@ -830,7 +827,7 @@ function renderDownloadCard(download) {
     download.format === "ONNX" ? "embedding-model" : "generation-model";
 
   return `
-    <div class="download-card ${kindClass} download-card-${escapeHtml(download.state)}">
+    <div class="download-card ${kindClass} download-card-${escapeHtml(download.state)}" data-download-key="${escapeHtml(getDownloadKey(download.modelId, download.fileName))}">
       <div class="download-card-header">
         <span class="download-kind-pill">${escapeHtml(download.format)}</span>
         <span class="download-card-name" title="${escapeHtml(download.fileName)}">${renderDownloadCardTitle(download)}</span>
@@ -919,12 +916,12 @@ function updateDownloadsUi() {
     return;
   }
 
-  toggleSlot.innerHTML = renderDownloadsToggle();
+  window.AtlasDownloadView.updateContainer(toggleSlot, renderDownloadsToggle());
 
   const panelSlot = document.getElementById("downloads-panel-slot");
 
   if (panelSlot) {
-    panelSlot.innerHTML = renderDownloadsPanel();
+    window.AtlasDownloadView.updateContainer(panelSlot, renderDownloadsPanel());
   }
 
   const resultsInfo = document.getElementById("search-results-info");

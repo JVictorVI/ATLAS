@@ -75,6 +75,33 @@ npm run test:module -- ChatViewProvider
 npm run test:module -- SecretStorageService
 npm run test:module -- AtlasPromptCustomizationService
 npm run test:module -- AtlasEditorContextService
+npm run test:module -- AtlasEmbeddingModelDiscoveryService
+npm run test:module -- ChatSessionController
+npm run test:module -- AtlasQuickAnalysisController
+npm run test:module -- AtlasQuickAnalysisService
+npm run test:module -- AtlasExternalDocumentParser
+npm run test:module -- AtlasCodeContext
+npm run test:module -- AtlasDocumentStructureService
+npm run test:module -- AtlasArchitectureRagQueries
+npm run test:module -- AtlasRagCodeContext
+npm run test:module -- AtlasExternalDocumentChunks
+npm run test:module -- ChatModelWebviewService
+npm run test:module -- ChatPanelManager
+npm run test:module -- AtlasLocalModelDefaults
+npm run test:module -- AtlasLocalModelDiscoveryService
+npm run test:module -- AtlasRuntimeLog
+npm run test:module -- HardwareDiagnosticService
+npm run test:module -- AtlasNativeRuntime
+npm run test:module -- AtlasRuntimeDiagnostics
+npm run test:module -- extension
+npm run test:module -- AtlasLayoutService
+npm run test:module -- AtlasStoragePaths
+npm run test:module -- ModelParameterCount
+npm run test:module -- ChatMessageRouter --unit
+npm run test:module -- ChatResponseController --unit
+npm run test:module -- AtlasRagService --unit
+# Controles do repositório durante downloads
+npm run test:module -- ModelRepositoryDownloads
 # Apenas o serviço RAG e seus módulos
 npm run test:rag
 ```

@@ -324,8 +324,11 @@ export class AtlasRagService {
   }
 
   public dispose(): void {
-    this.projectWatcher.dispose();
-    this.chromaService.stop();
+    try {
+      this.projectWatcher.dispose();
+    } finally {
+      this.chromaService.stop();
+    }
   }
 
   private emitProjectsChanged(): void {

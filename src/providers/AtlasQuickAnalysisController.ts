@@ -24,7 +24,9 @@ type ActiveQuickAnalysis = {
   source: "button" | "chat";
   sessionId?: string;
   generationId?: string;
-  controller: AbortController | null;
+  controller: AbortController;
+  document: vscode.TextDocument;
+  documentVersion: number;
 };
 
 export class AtlasQuickAnalysisController {
@@ -34,6 +36,7 @@ export class AtlasQuickAnalysisController {
   private readonly issuesByDocument = new Map<string, AtlasQuickIssue[]>();
   private readonly disposables: vscode.Disposable[] = [];
   private readonly activeAnalyses = new Map<string, ActiveQuickAnalysis>();
+  private disposed = false;
 
   constructor(
     private readonly quickAnalysisService: AtlasQuickAnalysisService,
@@ -79,7 +82,7 @@ export class AtlasQuickAnalysisController {
           this.restoreDecorations(editor);
         }
 
-        this.notifyAvailability(editor);
+        this.notifyAvailability();
       }),
       vscode.window.onDidChangeVisibleTextEditors((editors) => {
         for (const editor of editors) {
@@ -87,12 +90,13 @@ export class AtlasQuickAnalysisController {
         }
       }),
       vscode.workspace.onDidChangeTextDocument((event) => {
+        this.cancelAnalysesForDocument(event.document);
         const documentKey = event.document.uri.toString();
         const activeEditor = vscode.window.activeTextEditor;
 
         if (!this.issuesByDocument.delete(documentKey)) {
           if (activeEditor?.document.uri.toString() === documentKey) {
-            this.notifyAvailability(activeEditor);
+            this.notifyAvailability();
           }
 
           return;
@@ -107,10 +111,11 @@ export class AtlasQuickAnalysisController {
         if (
           activeEditor?.document.uri.toString() === documentKey
         ) {
-          this.notifyAvailability(activeEditor);
+          this.notifyAvailability();
         }
       }),
       vscode.workspace.onDidCloseTextDocument((document) => {
+        this.cancelAnalysesForDocument(document);
         this.issuesByDocument.delete(document.uri.toString());
       }),
     );
@@ -120,6 +125,9 @@ export class AtlasQuickAnalysisController {
     webview?: vscode.Webview,
     options: AtlasQuickAnalysisExecutionOptions = {},
   ): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
     const source = options.source ?? "button";
     const editorContext = this.editorContextService.getFullDocumentContext();
 
@@ -156,8 +164,15 @@ export class AtlasQuickAnalysisController {
       return;
     }
 
-    const controller = options.signal ? null : new AbortController();
-    const signal = options.signal ?? controller?.signal;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const forwardAbort = () => controller.abort();
+    const removeExternalAbort = () => options.signal?.removeEventListener("abort", forwardAbort);
+    options.signal?.addEventListener("abort", forwardAbort, { once: true });
+    signal.addEventListener("abort", removeExternalAbort, { once: true });
+    if (options.signal?.aborted) {
+      controller.abort();
+    }
     const analysisKey =
       options.sessionId ?? options.generationId ?? "standalone-analysis";
     const activeAnalysis: ActiveQuickAnalysis = {
@@ -166,9 +181,11 @@ export class AtlasQuickAnalysisController {
       sessionId: options.sessionId,
       generationId: options.generationId,
       controller,
+      document: editorContext.document,
+      documentVersion: editorContext.document.version,
     };
 
-    this.activeAnalyses.get(analysisKey)?.controller?.abort();
+    this.activeAnalyses.get(analysisKey)?.controller.abort();
     this.activeAnalyses.set(analysisKey, activeAnalysis);
 
     try {
@@ -179,6 +196,7 @@ export class AtlasQuickAnalysisController {
         value: { loading: true, source },
       });
 
+      this.throwIfInactiveOrAborted(activeAnalysis, signal);
       const issues = await this.quickAnalysisService.analyzeCode(
         editorContext.document,
         editorContext.code,
@@ -222,7 +240,7 @@ export class AtlasQuickAnalysisController {
         sanitizedIssues,
       );
       this.applyDecorations(editor, sanitizedIssues);
-      this.notifyAvailability(editor);
+      this.notifyAvailability();
 
       await webview?.postMessage({
         type: "analiseRapidaConcluida",
@@ -262,6 +280,8 @@ export class AtlasQuickAnalysisController {
 
       vscode.window.showErrorMessage(`ATLAS: ${message}`);
     } finally {
+      removeExternalAbort();
+      signal.removeEventListener("abort", removeExternalAbort);
       if (this.activeAnalyses.get(analysisKey) === activeAnalysis) {
         this.activeAnalyses.delete(analysisKey);
       }
@@ -282,7 +302,7 @@ export class AtlasQuickAnalysisController {
       return;
     }
 
-    activeAnalysis.controller?.abort();
+    activeAnalysis.controller.abort();
     this.activeAnalyses.delete(activeAnalysis.key);
   }
 
@@ -317,7 +337,7 @@ export class AtlasQuickAnalysisController {
     this.clearEditorDecorations(targetEditor);
 
     if (targetEditor === vscode.window.activeTextEditor) {
-      this.notifyAvailability(targetEditor);
+      this.notifyAvailability();
     }
   }
 
@@ -357,6 +377,14 @@ export class AtlasQuickAnalysisController {
   }
 
   public dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    for (const analysis of this.activeAnalyses.values()) {
+      analysis.controller.abort();
+    }
+    this.activeAnalyses.clear();
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
@@ -365,6 +393,16 @@ export class AtlasQuickAnalysisController {
     this.lowIssueDecoration.dispose();
     this.mediumIssueDecoration.dispose();
     this.highIssueDecoration.dispose();
+  }
+
+  private cancelAnalysesForDocument(document: vscode.TextDocument): void {
+    const documentKey = document.uri.toString();
+    for (const [key, analysis] of this.activeAnalyses) {
+      if (analysis.document.uri.toString() === documentKey) {
+        analysis.controller.abort();
+        this.activeAnalyses.delete(key);
+      }
+    }
   }
 
   private restoreDecorations(editor: vscode.TextEditor): void {
@@ -382,7 +420,10 @@ export class AtlasQuickAnalysisController {
     signal?: AbortSignal,
   ): void {
     if (
+      !this.disposed &&
       !signal?.aborted &&
+      !activeAnalysis.document.isClosed &&
+      activeAnalysis.document.version === activeAnalysis.documentVersion &&
       this.activeAnalyses.get(activeAnalysis.key) === activeAnalysis
     ) {
       return;
@@ -416,7 +457,8 @@ export class AtlasQuickAnalysisController {
     return null;
   }
 
-  private notifyAvailability(editor?: vscode.TextEditor): void {
+  private notifyAvailability(): void {
+    const editor = vscode.window.activeTextEditor;
     const available =
       !!editor && this.issuesByDocument.has(editor.document.uri.toString());
 

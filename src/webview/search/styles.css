@@ -2,6 +2,10 @@
   box-sizing: border-box;
 }
 
+.search-layout [hidden] {
+  display: none !important;
+}
+
 body {
   height: 100%;
   margin: 0;
@@ -1230,7 +1234,7 @@ body {
   z-index: 20;
   top: calc(100% + 4px);
   left: 0;
-  width: min(620px, calc(100vw - 28px));
+  width: 100%;
   max-height: min(360px, 52vh);
   overflow-y: auto;
   border: 1px solid var(--vscode-focusBorder, var(--atlas-border));

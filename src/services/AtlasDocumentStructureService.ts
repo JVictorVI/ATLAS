@@ -72,6 +72,7 @@ export class AtlasDocumentStructureService {
       }
 
       const symbols = providedSymbols
+        .filter((symbol) => this.isDocumentSymbol(symbol) || symbol.location.uri.toString() === document.uri.toString())
         .map((symbol) => this.normalizeSymbol(symbol))
         .filter((symbol): symbol is AtlasCodeSymbol => symbol !== null);
 
@@ -164,7 +165,7 @@ export class AtlasDocumentStructureService {
 
     for (const diagnostic of diagnostics) {
       const startLine = diagnostic.range.start.line + 1;
-      const endLine = diagnostic.range.end.line + 1;
+      const endLine = this.getInclusiveEndLine(diagnostic.range);
       const lineRange =
         startLine === endLine
           ? `linha ${startLine}`
@@ -190,10 +191,11 @@ export class AtlasDocumentStructureService {
         vscode.DocumentSymbol[] | vscode.SymbolInformation[] | undefined
       >("vscode.executeDocumentSymbolProvider", document.uri);
 
-      const candidates = this.collectRelationCandidates(
+      const allCandidates = this.collectRelationCandidates(
         providedSymbols ?? [],
         document.uri,
-      ).slice(0, MAX_RELATION_SYMBOLS);
+      );
+      const candidates = allCandidates.slice(0, MAX_RELATION_SYMBOLS);
 
       if (!candidates.length) {
         return [
@@ -203,15 +205,19 @@ export class AtlasDocumentStructureService {
       }
 
       const relationBlocks: string[] = [];
+      let failedReferences = 0;
 
       for (const candidate of candidates) {
-        const references = await vscode.commands.executeCommand<
-          vscode.Location[] | undefined
-        >(
-          "vscode.executeReferenceProvider",
-          document.uri,
-          candidate.position,
-        );
+        let references: vscode.Location[] | undefined;
+        try {
+          references = await vscode.commands.executeCommand<vscode.Location[] | undefined>(
+            "vscode.executeReferenceProvider", document.uri, candidate.position,
+          );
+        } catch (error) {
+          failedReferences++;
+          console.warn(`[ATLAS] Não foi possível coletar referências de ${candidate.name}:`, error);
+          continue;
+        }
         const uniqueReferences = this.uniqueLocations(references ?? []).filter(
           (location) =>
             !(
@@ -246,15 +252,21 @@ export class AtlasDocumentStructureService {
         );
       }
 
-      const limitation =
-        candidates.length === MAX_RELATION_SYMBOLS
-          ? `\n- A consulta foi limitada aos primeiros ${MAX_RELATION_SYMBOLS} símbolos relevantes para preservar o desempenho.`
-          : "";
+      const limitation = [
+        allCandidates.length > MAX_RELATION_SYMBOLS
+          ? `- A consulta foi limitada aos primeiros ${MAX_RELATION_SYMBOLS} símbolos relevantes para preservar o desempenho.`
+          : "",
+        failedReferences > 0
+          ? `- Não foi possível consultar referências de ${failedReferences} símbolo(s).`
+          : "",
+      ].filter(Boolean).join("\n");
 
       if (!relationBlocks.length) {
         return [
           "Relações entre arquivos e símbolos:",
-          "- Nenhuma referência externa foi encontrada para os símbolos principais deste arquivo.",
+          failedReferences > 0
+            ? "- Não foi possível confirmar referências externas com as consultas disponíveis."
+            : "- Nenhuma referência externa foi encontrada para os símbolos principais deste arquivo.",
           limitation,
         ]
           .filter(Boolean)
@@ -296,7 +308,7 @@ export class AtlasDocumentStructureService {
         kind: this.getSymbolKindLabel(symbol.kind),
         detail: symbol.detail?.trim() || undefined,
         startLine: symbol.range.start.line + 1,
-        endLine: symbol.range.end.line + 1,
+        endLine: this.getInclusiveEndLine(symbol.range),
         children: symbol.children
           .map((child) => this.normalizeSymbol(child))
           .filter((child): child is AtlasCodeSymbol => child !== null),
@@ -308,9 +320,15 @@ export class AtlasDocumentStructureService {
       kind: this.getSymbolKindLabel(symbol.kind),
       containerName: symbol.containerName?.trim() || undefined,
       startLine: symbol.location.range.start.line + 1,
-      endLine: symbol.location.range.end.line + 1,
+      endLine: this.getInclusiveEndLine(symbol.location.range),
       children: [],
     };
+  }
+
+  private getInclusiveEndLine(range: vscode.Range): number {
+    return range.end.character === 0 && range.end.line > range.start.line
+      ? range.end.line
+      : range.end.line + 1;
   }
 
   private collectRelationCandidates(

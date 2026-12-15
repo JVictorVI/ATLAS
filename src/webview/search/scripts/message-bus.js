@@ -37,7 +37,7 @@ window.addEventListener("message", (event) => {
 
   if (message.type === "downloadModeloHuggingFaceConcluido") {
     clearDownloadStatus(message.value);
-    render();
+    updateDownloadUi();
   }
 
   if (message.type === "erro") {
@@ -141,8 +141,7 @@ function applyDownloadStatus(value) {
   state.downloadingModelId = activeDownloads[0]?.modelId || "";
   state.downloadingFileName = activeDownloads[0]?.fileName || "";
 
-  state.variantMenuOpen = false;
-  render();
+  updateDownloadUi();
 }
 
 function clearDownloadStatus(value = {}) {
@@ -193,7 +192,6 @@ function clearDownloadStatus(value = {}) {
   state.downloading = activeDownloads.length > 0;
   state.downloadingModelId = activeDownloads[0]?.modelId || "";
   state.downloadingFileName = activeDownloads[0]?.fileName || "";
-  state.variantMenuOpen = false;
 }
 
 function handleModelDetailed(detailed) {

@@ -14,13 +14,21 @@ export class AtlasLocalModelDiscoveryService {
 
   public refreshLocalModels(): AtlasModelConfig[] {
     const modelsDir = this.getModelsDir();
-    this.ensureModelsDir();
 
     const discoveredModels = fs
       .readdirSync(modelsDir, { withFileTypes: true })
       .filter((entry) => entry.isFile())
       .filter((entry) => entry.name.toLowerCase().endsWith(".gguf"))
-      .map((entry) => this.createModelConfig(entry.name));
+      .flatMap((entry) => {
+        try {
+          return [this.createModelConfig(entry.name, modelsDir)];
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            return [];
+          }
+          throw error;
+        }
+      });
 
     for (const model of discoveredModels) {
       const existing = this.configManager.getLocalModel(model.id);
@@ -35,11 +43,15 @@ export class AtlasLocalModelDiscoveryService {
       .getLocalModels()
       .filter((model) => discoveredIds.has(model.id));
 
-    const activeModel = this.configManager.getActiveLocalModel();
-    if (activeModel && !discoveredIds.has(activeModel.id)) {
-      this.configManager.setActiveLocalModel(localModels[0]?.id ?? null);
-    } else if (!activeModel && localModels.length > 0) {
-      this.configManager.setActiveLocalModel(localModels[0].id);
+    const config = this.configManager.getConfig();
+    const activeModelId = config.llms.selection.local.activeModelId;
+    const nextModelId = activeModelId && discoveredIds.has(activeModelId)
+      ? activeModelId
+      : localModels[0]?.id ?? null;
+    if (activeModelId !== nextModelId) {
+      // Discovery synchronizes the local selection without changing execution mode.
+      config.llms.selection.local.activeModelId = nextModelId;
+      this.configManager.saveConfig(config);
     }
 
     return localModels;
@@ -53,14 +65,13 @@ export class AtlasLocalModelDiscoveryService {
     return modelsDir;
   }
 
-  private ensureModelsDir(modelsDir = this.getModelsDir()): void {
+  private ensureModelsDir(modelsDir: string): void {
     if (!fs.existsSync(modelsDir)) {
       fs.mkdirSync(modelsDir, { recursive: true });
     }
   }
 
-  private createModelConfig(fileName: string): AtlasModelConfig {
-    const modelsDir = this.getModelsDir();
+  private createModelConfig(fileName: string, modelsDir: string): AtlasModelConfig {
     const filePath = path.join(modelsDir, fileName);
     const stat = fs.statSync(filePath);
     const modelName = path.basename(fileName, path.extname(fileName));
@@ -114,6 +125,11 @@ export class AtlasLocalModelDiscoveryService {
       existingMetadata.source !== discoveredMetadata.source ||
       existingMetadata.quantization !== discoveredMetadata.quantization ||
       existingMetadata.size !== discoveredMetadata.size ||
+      existingMetadata.installedAt !== discoveredMetadata.installedAt ||
+      existingMetadata.updatedAt !== discoveredMetadata.updatedAt ||
+      Object.keys(ATLAS_LOCAL_MODEL_DEFAULTS).some(
+        (key) => existing.parameters?.[key] !== discovered.parameters[key],
+      ) ||
       !this.areStringArraysEqual(
         existingMetadata.tags,
         discoveredMetadata.tags,
@@ -135,7 +151,7 @@ export class AtlasLocalModelDiscoveryService {
   }
 
   private inferTag(modelName: string): string {
-    const match = modelName.match(/(?:^|[-_])(\d+(?:\.\d+)?b)(?:[-_]|$)/i);
+    const match = modelName.match(/(?:^|[-_.])(\d+(?:\.\d+)?b)(?:[-_.]|$)/i);
     return match?.[1]?.toUpperCase() ?? "GGUF";
   }
 

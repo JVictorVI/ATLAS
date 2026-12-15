@@ -27,6 +27,7 @@ type LayerCountCacheEntry = {
 type LocalEngineType = "cpu" | "cuda" | "vulkan";
 
 export class ChatModelWebviewService {
+  private readonly modelListRevisions = new WeakMap<vscode.Webview, number>();
   private readonly layerCountCache = new Map<string, LayerCountCacheEntry>();
   private gpuMemoryCache: {
     expiresAt: number;
@@ -41,6 +42,8 @@ export class ChatModelWebviewService {
   ) {}
 
   public sendModelsToWebview(webview: vscode.Webview): void {
+    const revision = (this.modelListRevisions.get(webview) ?? 0) + 1;
+    this.modelListRevisions.set(webview, revision);
     const localModels = this.localModelDiscoveryService.refreshLocalModels();
     const totalSizeBytes = localModels.reduce(
       (sum, model) =>
@@ -56,6 +59,9 @@ export class ChatModelWebviewService {
     });
 
     setTimeout(() => {
+      if (this.modelListRevisions.get(webview) !== revision) {
+        return;
+      }
       this.postModelsToWebview(webview, {
         localModels,
         totalSizeBytes,
@@ -396,7 +402,9 @@ export class ChatModelWebviewService {
         .split(/\r?\n/)
         .map((row) => row.split(",").map((value) => Number(value.trim())))
         .filter(
-          ([total, used]) => Number.isFinite(total) && Number.isFinite(used),
+          ([total, used]) =>
+            Number.isFinite(total) && total > 0 &&
+            Number.isFinite(used) && used >= 0,
         );
 
       if (rows.length === 0) {
@@ -476,29 +484,37 @@ export class ChatModelWebviewService {
       const fd = fs.openSync(filePath, "r");
 
       try {
-        const header = Buffer.alloc(24);
-        fs.readSync(fd, header, 0, header.length, 0);
+        const fileSize = fs.fstatSync(fd).size;
+        const header = this.readGgufBytes(fd, 0, 24);
 
         if (header.toString("utf8", 0, 4) !== "GGUF") {
           return null;
         }
 
         const metadataCount = Number(header.readBigUInt64LE(16));
+        if (
+          !Number.isSafeInteger(metadataCount) ||
+          metadataCount > Math.floor((fileSize - 24) / 13)
+        ) {
+          return null;
+        }
         let offset = 24;
 
         for (let index = 0; index < metadataCount; index += 1) {
           const keyLength = Number(this.readUInt64(fd, offset));
           offset += 8;
 
-          const keyBuffer = Buffer.alloc(keyLength);
-          fs.readSync(fd, keyBuffer, 0, keyLength, offset);
+          const keyBuffer = this.readGgufBytes(fd, offset, keyLength);
           offset += keyLength;
 
           const valueType = this.readUInt32(fd, offset);
           offset += 4;
 
           if (keyBuffer.toString("utf8").endsWith(".block_count")) {
-            return this.readMetadataIntegerValue(fd, offset, valueType);
+            const value = this.readMetadataIntegerValue(fd, offset, valueType);
+            return value !== null && Number.isSafeInteger(value) && value > 0
+              ? value
+              : null;
           }
 
           offset = this.skipGgufMetadataValue(fd, offset, valueType);
@@ -526,8 +542,12 @@ export class ChatModelWebviewService {
       return this.readInt32(fd, offset);
     }
 
-    if (valueType === 10 || valueType === 11) {
+    if (valueType === 10) {
       return Number(this.readUInt64(fd, offset));
+    }
+
+    if (valueType === 11) {
+      return Number(this.readGgufBytes(fd, offset, 8).readBigInt64LE(0));
     }
 
     return null;
@@ -537,7 +557,11 @@ export class ChatModelWebviewService {
     fd: number,
     offset: number,
     valueType: number,
+    depth = 0,
   ): number {
+    if (depth > 16) {
+      throw new Error("GGUF metadata nesting limit exceeded");
+    }
     const fixedSizes: Record<number, number> = {
       0: 1,
       1: 1,
@@ -553,12 +577,12 @@ export class ChatModelWebviewService {
     };
 
     if (typeof fixedSizes[valueType] === "number") {
-      return offset + fixedSizes[valueType];
+      return this.checkedGgufOffset(fd, offset, fixedSizes[valueType]);
     }
 
     if (valueType === 8) {
       const length = Number(this.readUInt64(fd, offset));
-      return offset + 8 + length;
+      return this.checkedGgufOffset(fd, offset + 8, length);
     }
 
     if (valueType === 9) {
@@ -566,32 +590,56 @@ export class ChatModelWebviewService {
       const itemCount = Number(this.readUInt64(fd, offset + 4));
       let cursor = offset + 12;
 
+      if (typeof fixedSizes[itemType] === "number") {
+        return this.checkedGgufOffset(fd, cursor, itemCount * fixedSizes[itemType]);
+      }
+      const minimumSize = itemType === 8 ? 8 : itemType === 9 ? 12 : 0;
+      if (!minimumSize || !Number.isSafeInteger(itemCount) || itemCount < 0) {
+        throw new Error("Invalid GGUF metadata array");
+      }
+      this.checkedGgufOffset(fd, cursor, itemCount * minimumSize);
+
       for (let index = 0; index < itemCount; index += 1) {
-        cursor = this.skipGgufMetadataValue(fd, cursor, itemType);
+        cursor = this.skipGgufMetadataValue(fd, cursor, itemType, depth + 1);
       }
 
       return cursor;
     }
 
-    return offset;
+    throw new Error("Unsupported GGUF metadata type");
+  }
+
+  private checkedGgufOffset(fd: number, offset: number, length: number): number {
+    const end = offset + length;
+    if (
+      !Number.isSafeInteger(offset) || offset < 0 ||
+      !Number.isSafeInteger(length) || length < 0 ||
+      !Number.isSafeInteger(end) || end > fs.fstatSync(fd).size
+    ) {
+      throw new Error("Invalid GGUF metadata range");
+    }
+    return end;
+  }
+
+  private readGgufBytes(fd: number, offset: number, length: number): Buffer {
+    this.checkedGgufOffset(fd, offset, length);
+    const buffer = Buffer.alloc(length);
+    if (fs.readSync(fd, buffer, 0, length, offset) !== length) {
+      throw new Error("Incomplete GGUF metadata read");
+    }
+    return buffer;
   }
 
   private readUInt32(fd: number, offset: number): number {
-    const buffer = Buffer.alloc(4);
-    fs.readSync(fd, buffer, 0, 4, offset);
-    return buffer.readUInt32LE(0);
+    return this.readGgufBytes(fd, offset, 4).readUInt32LE(0);
   }
 
   private readInt32(fd: number, offset: number): number {
-    const buffer = Buffer.alloc(4);
-    fs.readSync(fd, buffer, 0, 4, offset);
-    return buffer.readInt32LE(0);
+    return this.readGgufBytes(fd, offset, 4).readInt32LE(0);
   }
 
   private readUInt64(fd: number, offset: number): bigint {
-    const buffer = Buffer.alloc(8);
-    fs.readSync(fd, buffer, 0, 8, offset);
-    return buffer.readBigUInt64LE(0);
+    return this.readGgufBytes(fd, offset, 8).readBigUInt64LE(0);
   }
 
   private formatBytes(bytes: number): string {

@@ -1,6 +1,6 @@
 # Processo do Repositório de Modelos
 
-Atualizado em 7 de setembro de 2026.
+Atualizado em 11 de dezembro de 2026.
 
 Este documento descreve como o ATLAS apresenta o repositório visual de modelos, consulta modelos compatíveis no Hugging Face, detalha variantes disponíveis, baixa arquivos e integra o resultado com a biblioteca local, a engine local e o RAG.
 
@@ -379,6 +379,40 @@ engine: llama.cpp
 
 Se não houver modelo ativo, o primeiro modelo local encontrado passa a ser selecionado automaticamente. Se o modelo ativo sumir da pasta, a seleção local é movida para o primeiro modelo disponível ou para `null`.
 
+Essa sincronização preserva o modo de execução atual e a seleção cloud; descobrir
+um GGUF não troca uma conversa cloud para local. IDs selecionados sem registro
+correspondente também são corrigidos. Os registros de modelos ausentes continuam
+salvos para preservar seus ajustes, mas não entram na lista retornada pela descoberta.
+
+O rescan preenche parâmetros padrão e data de instalação ausentes, preserva valores
+explícitos do usuário e atualiza a data de modificação mesmo se o tamanho não mudou.
+Quando nada mudou, a configuração não é regravada. Cada scan usa uma única pasta;
+uma mudança de configuração passa a valer no scan seguinte. Arquivos que desaparecem
+antes do `stat` são ignorados, enquanto outros erros de leitura são propagados.
+
+### Publicação na biblioteca e nos painéis
+
+Na biblioteca, `ModelParameterCount` infere o rótulo de parâmetros pelo nome do
+arquivo, incluindo unidades M/B/T e expressões como `8x7B`. A normalização de números
+é textual: troca vírgula por ponto e remove zeros redundantes, preservando os dígitos
+significativos mesmo quando ultrapassam a precisão numérica do JavaScript.
+
+`ChatModelWebviewService` publica a lista imediatamente e acrescenta camadas GGUF e
+memória de GPU após 250 ms. Uma atualização mais recente da mesma webview invalida
+o envio adiado anterior; outras webviews mantêm seu próprio envio. A memória de GPU
+fica em cache por dez segundos, inclusive quando indisponível. Leituras NVIDIA com
+capacidade não positiva ou uso negativo são descartadas para permitir o fallback.
+
+A leitura de GGUF confere intervalos e leituras completas antes de interpretar os
+metadados. Contagens inseguras, camadas não positivas, tipos desconhecidos e arrays
+inválidos retornam camadas indisponíveis, com fechamento do arquivo. Arrays fixos
+são saltados sem percorrer cada item e a profundidade dos demais arrays é limitada.
+
+`ChatPanelManager` reutiliza um painel por grupo e envia o modelo inicial da busca
+como JSON literal, escapando `<`. Falhas de envio de mensagens e credenciais são
+registradas; um destino que falha não impede broadcasts aos outros painéis. O
+template da biblioteca declara CSP e permite scripts apenas dos recursos da webview.
+
 ## Download de embeddings ONNX
 
 Para embeddings, `HuggingFaceModelService.downloadEmbeddingModel` baixa o arquivo ONNX selecionado e arquivos auxiliares presentes no repositório, como:
@@ -418,6 +452,31 @@ quantization
 ```
 
 Depois do download, `AtlasEmbeddingModelDiscoveryService.refreshEmbeddingModels()` atualiza a lista de modelos de embedding conhecidos pelo RAG.
+
+O download do modelo padrão pelo próprio `AtlasEmbeddingModelDiscoveryService`
+reaproveita arquivos não vazios e baixa novamente os que têm zero bytes. Cada arquivo
+e seus metadados são gravados em um temporário e renomeados após a gravação completa;
+falhas ou cancelamentos removem o temporário. Arquivos já concluídos permitem retomar
+uma tentativa interrompida. O cancelamento é verificado também antes da gravação dos
+metadados finais.
+
+A resolução do modelo ativo exige um ID de pasta, sem caminhos absolutos ou separadores.
+A remoção aceita apenas subpastas da raiz correspondente e preserva a própria raiz.
+
+## Interação durante downloads
+
+As mensagens de progresso e conclusão atualizam somente os controles relacionados
+ao download. Elas não fecham o seletor de variantes nem recriam a tela de detalhes,
+a busca ou a lista de modelos. É possível selecionar outra variante enquanto um
+arquivo está baixando; o botão de download continua bloqueado somente para a
+variante que já está em andamento.
+
+O contador e o painel de downloads usam `src/webview/shared/download-view.js` nas
+webviews `search` e `chat`. Os cards são identificados por modelo e arquivo, mantêm
+sua posição enquanto o painel está aberto e recebem as alterações no próprio DOM.
+Isso preserva foco, rolagem e botões entre atualizações, inclusive quando outro
+download termina. Uma mudança de tela ou a limpeza do histórico continua podendo
+reorganizar a lista.
 
 ## Abertura no Hugging Face
 

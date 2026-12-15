@@ -289,6 +289,14 @@ O default atual é:
 custom.saveInterruptedResponses = true
 ```
 
+O controlador verifica o sinal após classificação de intenção, consulta de símbolos,
+recuperação RAG e análise estática, antes de avançar para inferência ou edição.
+Também verifica o sinal após o retorno de uma edição e antes de iniciar análise
+rápida após gravar a pergunta. Assim, um colaborador que resolve depois do
+cancelamento não inicia a próxima etapa nem publica uma conclusão de edição tardia.
+Ao substituir uma geração da mesma sessão, a finalização da anterior só remove
+seu próprio snapshot; gerações de outras sessões mantêm seus sinais independentes.
+
 ## Erros
 
 Erros comuns:
@@ -307,6 +315,10 @@ AtlasInferenceService.isAbortError(error)
 ```
 
 Erros reais são enviados à Webview como `erro` e também exibidos via `vscode.window.showErrorMessage`.
+
+A leitura inicial do modo de execução participa desse mesmo tratamento de erros.
+O router ignora payloads nulos, arrays, valores primitivos e mensagens sem `type`
+string antes do despacho para credenciais ou controladores.
 
 ## Eventos principais da Webview
 

@@ -23,7 +23,7 @@ export class ChatSessionController {
   ): Promise<void> {
     try {
       const session = this.deps.sessionService.createSession(
-        data.title ?? "Nova Sessao",
+        data.title ?? "Nova Sessão",
       );
 
       await webview.postMessage({
@@ -67,10 +67,10 @@ export class ChatSessionController {
       this.deps.sessionService.deleteSession(data.sessionId);
 
       const remaining = this.deps.sessionService.listSessions();
-      const activeSession =
-        remaining.length > 0
+      const currentSession = this.deps.sessionService.getActiveSession();
+      const activeSession = currentSession ?? (remaining.length > 0
           ? this.deps.sessionService.switchSession(remaining[0].id)
-          : null;
+          : null);
 
       await webview.postMessage({
         type: "sessaoExcluida",

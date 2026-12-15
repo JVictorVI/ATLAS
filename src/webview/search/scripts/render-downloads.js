@@ -54,7 +54,7 @@ function renderDownloadCard(download) {
   const canCancel = !terminal && download.state !== "cancelando";
 
   return `
-    <div class="download-card download-card-${escapeHtml(download.state)} ${escapeHtml(kind.className)}">
+    <div class="download-card download-card-${escapeHtml(download.state)} ${escapeHtml(kind.className)}" data-download-key="${escapeHtml(getDownloadKey(download.modelId, download.fileName))}">
       <div class="download-card-header">
         <span class="download-kind-pill">
           <i class="codicon codicon-${escapeHtml(kind.icon)}"></i>
@@ -140,4 +140,23 @@ function renderDownloadsPanel() {
       </div>
     </div>
   `;
+}
+
+function updateDownloadUi() {
+  const model = state.selectedModel;
+  const file = getSelectedFile();
+  const active = Boolean(model && file && isModelFileDownloading(model, file));
+  const downloadButton = document.getElementById("download-model");
+  const label = document.getElementById("download-model-label");
+  const cancelButton = document.getElementById("cancel-download-model");
+
+  if (downloadButton) { downloadButton.disabled = !file || active; }
+  const text = getDownloadLabel(model, file);
+  if (label && label.textContent !== text) { label.textContent = text; }
+  if (cancelButton) { cancelButton.hidden = !active; }
+
+  const toggle = document.getElementById("downloads-toggle");
+  if (toggle) { window.AtlasDownloadView.updateElement(toggle, renderDownloadsToggleButton()); }
+  const panel = document.getElementById("downloads-panel");
+  if (panel) { window.AtlasDownloadView.updateElement(panel, renderDownloadsPanel()); }
 }

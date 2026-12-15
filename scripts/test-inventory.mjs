@@ -33,6 +33,12 @@ const priorities = {
   AtlasEmbeddingService: ["P1", "Geração de vetores e carregamento de modelos."],
   AtlasChromaService: ["P1", "Inicialização e encerramento do runtime vetorial."],
   ChatViewProvider: ["P1", "Composição dos serviços e inicialização da extensão."],
+  AtlasEmbeddingModelDiscoveryService: ["P1", "Download, resolução e remoção de arquivos de modelos de embeddings."],
+  ChatSessionController: ["P1", "Exclusão de sessões, seleção ativa e sincronização do histórico com a interface."],
+  AtlasExternalDocumentParser: ["P1", "Extração de documentos externos, formatos inválidos e cancelamento."],
+  AtlasQuickAnalysisController: ["P1", "Concorrência, cancelamento e associação das análises ao documento correto."],
+  AtlasQuickAnalysisService: ["P1", "Contexto enviado à inferência e interpretação das respostas de análise."],
+  AtlasCodeContext: ["P1", "Truncamento do código e preservação das referências de linhas."],
 };
 
 async function filesIn(directory, excluded = new Set()) {

@@ -41,8 +41,12 @@ export function inferParameterCountFromFileName(fileName: string): string {
 }
 
 function normalizeParameterNumber(value: string): string {
-  const parsedValue = Number(value.replace(",", "."));
-  return Number.isFinite(parsedValue) ? String(parsedValue) : value;
+  const [integer, fraction = ""] = value.replace(",", ".").split(".");
+  const normalizedInteger = integer.replace(/^0+(?=\d)/, "");
+  const normalizedFraction = fraction.replace(/0+$/, "");
+  return normalizedFraction
+    ? `${normalizedInteger}.${normalizedFraction}`
+    : normalizedInteger;
 }
 
 function normalizeParameterUnit(value: string): string {

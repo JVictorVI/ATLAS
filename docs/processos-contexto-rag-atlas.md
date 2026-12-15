@@ -487,7 +487,19 @@ O limite de tamanho usa `rag.externalDocumentMaxFileSizeBytes`, com padrão de `
 
 Os arquivos de uma seleção são processados sequencialmente. Na importação de PDF, a extração da página seguinte aguarda o consumo dos trechos da página atual, incluindo a gravação dos lotes que forem preenchidos. Os recursos de cada página são liberados após a extração, e o documento PDF é encerrado também em caso de erro ou cancelamento.
 
+O cancelamento interrompe a espera por carregamento, página ou texto do PDF e remove
+a inscrição do sinal ao encerrar o parser. Nos formatos Office, ele é conferido entre
+as etapas de leitura e extração de cada entrada ZIP. DOCX/PPTX preservam as fronteiras
+dos parágrafos e runs; XLSX preserva posições de colunas vazias e esparsas, sem executar
+fórmulas. Entidades XML são decodificadas uma vez; referências numéricas inválidas são
+mantidas como texto. Arquivos textuais com BOM UTF-16LE ou UTF-16BE são reconhecidos.
+
 O chunking dos materiais complementares respeita o tamanho efetivo de `rag.chunkSize`, com mínimo de 300 caracteres, antes de acrescentar o cabeçalho de metadados. Linhas longas são divididas mesmo sem quebras de linha. A sobreposição usa `rag.chunkOverlap`, limitada à metade do tamanho do trecho; em PDFs ela ocorre dentro de cada página, sem atravessar a fronteira entre páginas. Os intervalos de linhas se referem ao texto extraído e normalizado, não à numeração de páginas do livro.
+
+`AtlasExternalDocumentChunks` rejeita tamanhos/sobreposições não numéricos ou não
+finitos e exige uma linha inicial inteira positiva. As fronteiras dos trechos e da
+sobreposição preservam caracteres Unicode e pares CRLF. Os intervalos também são
+calculados corretamente quando o texto recebido usa apenas CR como quebra de linha.
 
 O hash do documento é calculado conforme as seções são consumidas. O serviço mantém os IDs e metadados dos trechos, sem acumular todos os textos e vetores do PDF antes da gravação.
 
@@ -653,6 +665,15 @@ Cada chunk salvo inclui:
 - hash do conteúdo.
 
 ## 6. Recuperação semântica
+
+Na análise arquitetural, `AtlasArchitectureRagQueries` divide o código em consultas de
+até 1.200 caracteres, dando preferência a inícios de símbolos e quebras de linha.
+O conteúdo significativo é coberto sem dividir pares UTF-16 de caracteres Unicode.
+
+`AtlasRagCodeContext` separa os cabeçalhos do índice do código numerado e reconhece
+LF/CRLF/CR. Intervalos inseguros ou contraditórios com o cabeçalho são descartados.
+Espaços e linhas vazias perdidos por índices antigos só são restaurados quando o
+trecho original ainda corresponde ao conteúdo indexado.
 
 Quando o chat precisa de contexto RAG:
 

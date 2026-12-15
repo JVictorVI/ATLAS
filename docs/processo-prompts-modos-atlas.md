@@ -238,6 +238,11 @@ na coluna zero de outra linha, aquela linha não faz parte do trecho: ela é exc
 do intervalo informado e da numeração, inclusive se o conteúdo tiver sido truncado.
 Linhas vazias dentro do intervalo continuam preservadas.
 
+`AtlasCodeContext` exige linha inicial inteira positiva e limite de caracteres inteiro
+não negativo. Quando o código precisa ser truncado, preserva pares CRLF e caracteres
+Unicode representados por pares UTF-16, inclusive em limites pequenos. Os segmentos
+mantêm suas linhas originais e o texto enviado respeita o limite configurado.
+
 O perfil influencia diretamente a montagem:
 
 - inclui ou remove contexto do editor;

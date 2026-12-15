@@ -426,6 +426,21 @@ correção quando reconhecida. Os logs de console anteriores à correção Linux
 continuam disponíveis no Extension Host.
 `npm run test-native-startup` valida a captura de erros e novas tentativas.
 
+`AtlasRuntimeDiagnostics` mantém até 8.192 caracteres recentes, decodifica bytes
+UTF-8 entre chunks e remove sequências ANSI após recompor a saída. O resumo exibido
+também tem seus códigos de terminal removidos. Os detalhes mostram até três linhas
+distintas, ordenadas pela ocorrência mais recente, com limite de 1.800 caracteres.
+Ambos os cortes preservam pares Unicode. Textos como `EACCES_SUFFIX` não acionam a
+orientação de permissões; ela depende de uma ocorrência completa do código ou da
+mensagem `Permission denied`.
+
+As suítes `AtlasNativeRuntime` e `AtlasRuntimeDiagnostics` fazem parte de `npm test`
+e podem ser executadas separadamente com `npm run test:module -- <NomeDoModulo>`.
+Os casos do launcher Linux usam o arquivo CJS distribuído, com filesystem e processo
+simulados em uma VM, inclusive quando os testes rodam no Windows. A execução real
+do carregador Linux e das bibliotecas distribuídas continua sendo validada pelo
+teste do pacote no target correspondente.
+
 `node scripts/test-packaged-chroma.mjs atlas-linux-x64.vsix` valida os arquivos
 extraídos do pacote, hashes, restauração de permissões, GLIBC/C++ efetivamente
 carregados, heartbeat e consulta vetorial. Execute esse teste no Linux do target.

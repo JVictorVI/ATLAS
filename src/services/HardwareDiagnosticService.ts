@@ -20,22 +20,30 @@ export interface HardwareInfo {
 export class HardwareDiagnosticService {
   private cachedInfo: HardwareInfo | null = null;
   private pendingInfo: Promise<HardwareInfo> | null = null;
+  private cacheVersion = 0;
 
   async getHardwareInfo(): Promise<HardwareInfo> {
     if (this.cachedInfo) {
-      return this.cachedInfo;
+      return { ...this.cachedInfo };
     }
 
-    if (this.pendingInfo) {
-      return this.pendingInfo;
+    if (!this.pendingInfo) {
+      const version = this.cacheVersion;
+      this.pendingInfo = this.collectHardwareInfo().then((info) => {
+        if (version === this.cacheVersion) {
+          this.cachedInfo = info;
+        }
+        return info;
+      });
     }
 
-    this.pendingInfo = this.collectHardwareInfo();
-
+    const pending = this.pendingInfo;
     try {
-      return await this.pendingInfo;
+      return { ...await pending };
     } finally {
-      this.pendingInfo = null;
+      if (this.pendingInfo === pending) {
+        this.pendingInfo = null;
+      }
     }
   }
 
@@ -47,7 +55,7 @@ export class HardwareDiagnosticService {
       this.getStorageInfo(),
     ]);
 
-    this.cachedInfo = {
+    return {
       ram: this.formatBytes(ramInfo.total),
       cpu: `${cpuInfo.model}, ${cpuInfo.cores} núcleos lógicos`,
       gpu:
@@ -64,7 +72,6 @@ export class HardwareDiagnosticService {
       storageType: storageInfo.type,
     };
 
-    return this.cachedInfo;
   }
 
   private async getRamInfo(): Promise<{ total: number }> {
@@ -104,18 +111,22 @@ export class HardwareDiagnosticService {
           { encoding: "utf8", timeout: 5000, windowsHide: true },
         );
         const parsed = JSON.parse(output.trim());
-        const cpus = Array.isArray(parsed) ? parsed : [parsed];
-        const model =
-          cpus[0]?.Name?.trim() ||
-          os.cpus()[0]?.model ||
-          "Processador desconhecido";
-        const cores =
-          cpus.reduce(
-            (sum, cpu) =>
-              sum + (Number(cpu.NumberOfLogicalProcessors) || 0),
-            0,
-          ) || os.cpus().length;
-        return { model, cores };
+        const cpus = (Array.isArray(parsed) ? parsed : [parsed]).filter(
+          (cpu) => cpu && typeof cpu === "object" && !Array.isArray(cpu),
+        );
+        const model = cpus
+          .map((cpu) => typeof cpu.Name === "string" ? cpu.Name.trim() : "")
+          .find(Boolean);
+        const cores = cpus
+          .map((cpu) => Number(cpu.NumberOfLogicalProcessors))
+          .filter((count) => Number.isSafeInteger(count) && count > 0)
+          .reduce((sum, count) => sum + count, 0);
+        const validCores = Number.isSafeInteger(cores) && cores > 0;
+        const fallback = !model || !validCores ? os.cpus() : [];
+        return {
+          model: model || fallback[0]?.model || "Processador desconhecido",
+          cores: validCores ? cores : fallback.length,
+        };
       } catch {
       }
     }
@@ -143,25 +154,28 @@ export class HardwareDiagnosticService {
       const controllers = this.getWindowsVideoControllers();
       const selected = this.selectPreferredWindowsVideoController(controllers);
 
-      if (selected?.name) {
+      if (selected?.name && ((!name && vram === 0) ||
+        this.detectGpuVendor(name) === this.detectGpuVendor(selected.name))) {
         name = selected.name;
       }
 
       const nvidia = this.getWindowsNvidiaSmiGpuInfo();
 
-      if (nvidia.name) {
+      if (nvidia.vram > 0) {
+        name = nvidia.name || "NVIDIA";
+        vram = nvidia.vram;
+      } else if (nvidia.name && ((!name && vram === 0) || this.detectGpuVendor(name) === "nvidia")) {
         name = nvidia.name;
       }
 
-      if (nvidia.vram > 0) {
-        vram = nvidia.vram;
-      }
-
       if (vram === 0) {
-        const wmiVram = controllers.reduce((sum, gpu) => sum + gpu.vram, 0);
+        const wmiVram = selected?.vram ?? 0;
 
         if (!this.looksLikeTruncatedWmiVram(wmiVram)) {
           vram = wmiVram;
+          if (vram > 0 && selected?.name) {
+            name = selected.name;
+          }
         } else {
           console.warn(
             "[ATLAS] AdapterRAM via WMI parece truncado em ~4GB; ignorando o valor.",
@@ -171,8 +185,11 @@ export class HardwareDiagnosticService {
     } else if (process.platform === "linux") {
       name = this.getLinuxGpuName();
 
-      const nvidia = this.getNvidiaSmiVram("nvidia-smi", false);
+      const nvidia = this.getNvidiaSmiGpuInfo("nvidia-smi", false);
       vram = nvidia.vram;
+      if (nvidia.name && (nvidia.vram > 0 || !name)) {
+        name = nvidia.name;
+      }
       if (!name && nvidia.vram > 0) {
         name = "NVIDIA";
       }
@@ -242,14 +259,14 @@ export class HardwareDiagnosticService {
             vram: Number(memory) || 0,
           };
         })
-        .filter((adapter) => adapter.vram > 0);
+        .filter((adapter) => Number.isFinite(adapter.vram) && adapter.vram > 0);
 
       const realAdapters = adapters.filter(
         (adapter) => adapter.vram >= 512 * 1024 ** 2,
       );
-      const best = (realAdapters.length > 0 ? realAdapters : adapters).sort(
-        (left, right) => right.vram - left.vram,
-      )[0];
+      const best = this.selectPreferredWindowsVideoController(
+        realAdapters.length > 0 ? realAdapters : adapters,
+      );
 
       return best ?? { name: "", vram: 0 };
     } catch (error) {
@@ -303,7 +320,7 @@ export class HardwareDiagnosticService {
       return controllers
         .map((gpu) => ({
           name: String(gpu?.Name ?? "").trim(),
-          vram: Number(gpu?.AdapterRAM) || 0,
+          vram: this.nonNegativeBytes(gpu?.AdapterRAM),
         }))
         .filter(
           (gpu) =>
@@ -348,13 +365,6 @@ export class HardwareDiagnosticService {
     }
   }
 
-  private getNvidiaSmiVram(
-    command: string,
-    windowsHide: boolean,
-  ): { vram: number } {
-    return { vram: this.getNvidiaSmiGpuInfo(command, windowsHide).vram };
-  }
-
   private getNvidiaSmiGpuInfo(
     command: string,
     windowsHide: boolean,
@@ -376,7 +386,7 @@ export class HardwareDiagnosticService {
 
           return {
             name: gpuName,
-            vram: Number.isFinite(memoryValue) ? memoryValue * 1024 ** 2 : 0,
+            vram: this.nonNegativeBytes(memoryValue * 1024 ** 2),
           };
         })
         .filter((gpu) => gpu.name || gpu.vram > 0);
@@ -392,6 +402,11 @@ export class HardwareDiagnosticService {
 
   private looksLikeTruncatedWmiVram(vram: number): boolean {
     return vram > 3.5 * 1024 ** 3 && vram <= 4.3 * 1024 ** 3;
+  }
+
+  private nonNegativeBytes(value: unknown): number {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
   }
 
   private detectGpuVendor(name: string): GpuVendor {
@@ -421,25 +436,15 @@ export class HardwareDiagnosticService {
           [
             "-NoProfile",
             "-Command",
-            "Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='C:'\" | Select-Object FreeSpace,MediaType | ConvertTo-Json",
+            "Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='C:'\" | Select-Object FreeSpace | ConvertTo-Json",
           ],
           { encoding: "utf8", timeout: 5000, windowsHide: true },
         );
         const parsed = JSON.parse(output.trim());
         const free = Number(parsed?.FreeSpace) || 0;
-        let type: "SSD" | "HDD" | "UNKNOWN" = "UNKNOWN";
-        const mediaType = parsed?.MediaType;
-
-        if (typeof mediaType === "number") {
-          if (mediaType === 4) {
-            type = "SSD";
-          } else if (mediaType === 3) {
-            type = "HDD";
-          }
-        }
-
         if (Number.isFinite(free) && free > 0) {
-          return { free, type };
+          // Win32_LogicalDisk.MediaType does not identify SSD versus HDD.
+          return { free, type: "UNKNOWN" };
         }
       } catch {
       }
@@ -466,6 +471,7 @@ export class HardwareDiagnosticService {
   }
 
   clearCache(): void {
+    this.cacheVersion++;
     this.cachedInfo = null;
     this.pendingInfo = null;
   }

@@ -63,6 +63,9 @@ O id é um UUID.
 4. salva no repositório;
 5. torna a sessão ativa.
 
+`ChatSessionController` usa o mesmo título padrão `Nova Sessão` quando a Webview
+não informa um título, permitindo a renomeação automática pela primeira mensagem.
+
 ### Trocar
 
 `switchSession(sessionId)`:
@@ -77,7 +80,9 @@ O id é um UUID.
 - remove do arquivo;
 - se era a ativa, limpa `activeSessionId`.
 
-Quando a exclusão vem da Webview, `ChatSessionController` seleciona automaticamente a primeira sessão restante, se existir, e envia `activeSession` atualizado para a interface.
+Quando a exclusão vem da Webview, `ChatSessionController` preserva a conversa ativa
+se outra sessão foi excluída. Se não houver uma sessão ativa após a exclusão, seleciona
+a primeira restante, quando existir, e envia `activeSession` atualizado para a interface.
 
 ### Renomear
 
@@ -277,6 +282,10 @@ Se a resposta termina e o usuário não está visualizando a sessão corresponde
 
 1. VS Code mostra `ATLAS: resposta concluída em "<titulo>"`;
 2. ação `Abrir chat` foca a Webview.
+
+Quando a própria geração renomeia a sessão para `Análise Arquitetural`, a notificação
+usa esse título atualizado, inclusive quando o serviço de sessões devolve snapshots
+independentes da persistência.
 
 ## Limitações atuais
 

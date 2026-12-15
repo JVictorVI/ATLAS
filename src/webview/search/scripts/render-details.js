@@ -44,20 +44,16 @@ function renderDetailActions(model, selectedFile, huggingFaceModelUrl) {
     <div class="detail-actions">
       <button class="download-button" id="download-model" type="button" ${!selectedFile || selectedDownloadActive ? "disabled" : ""}>
         <i class="codicon codicon-arrow-down"></i>
-        ${escapeHtml(getDownloadLabel(model, selectedFile))}
+        <span id="download-model-label">${escapeHtml(getDownloadLabel(model, selectedFile))}</span>
       </button>
-      ${
-        selectedDownloadActive
-          ? `<button class="cancel-download-button" id="cancel-download-model" type="button">
-              <i class="codicon codicon-close"></i>
-              Cancelar
-            </button>`
-          : ""
-      }
+      <button class="cancel-download-button" id="cancel-download-model" type="button" ${selectedDownloadActive ? "" : "hidden"}>
+        <i class="codicon codicon-close"></i>
+        Cancelar
+      </button>
       ${
         showVariantSelector
           ? `<div class="variant-picker ${state.variantMenuOpen ? "open" : ""}" title="${escapeHtml(selectedFile?.name || "Selecionar arquivo")}">
-              <button class="variant-picker-trigger" id="gguf-variant-trigger" type="button" ${!selectedFile ? "disabled" : ""} aria-expanded="${state.variantMenuOpen ? "true" : "false"}>
+              <button class="variant-picker-trigger" id="gguf-variant-trigger" type="button" ${!selectedFile ? "disabled" : ""} aria-expanded="${state.variantMenuOpen ? "true" : "false"}">
                 <i class="codicon codicon-versions variant-leading-icon"></i>
                 <span class="variant-selected-label">${escapeHtml(selectedFile ? getVariantOptionLabel(selectedFile) : "Selecionar arquivo")}</span>
                 <i class="codicon codicon-chevron-down variant-chevron-icon"></i>

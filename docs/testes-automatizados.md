@@ -19,8 +19,9 @@ ou acessar serviços externos.
 | `npm run test:chat` | Testes unitários e de integração da seção de chat |
 | `npm run test:rag` | Testes unitários e de integração do serviço RAG refatorado |
 | `npm run test:module -- ChatEngineDownloadController` | Apenas o módulo informado |
-| `npm run test:module -- ChatMessageRouter` | Contratos de mensagens e encaminhamento |
-| `npm run test:module -- AtlasRagService` | Fluxos de indexação, documentos, busca e monitoramento do RAG |
+| `npm run test:module -- ChatMessageRouter` | Despacho isolado, composição, callbacks e contratos de mensagens de integração |
+| `npm run test:module -- ChatResponseController` | Orquestração isolada de respostas, contexto, streaming, cancelamento e integração com o chat |
+| `npm run test:module -- AtlasRagService` | Fachada isolada e fluxos integrados de indexação, documentos, busca e monitoramento |
 | `npm run test:module -- AtlasRagFileService` | Leitura, exclusões e divisão de arquivos em trechos |
 | `npm run test:module -- AtlasCodeEditService` | Planos, prévia, confirmação e reversão de edições |
 | `npm run test:module -- CloudApiService` | OpenAI-compatible, Claude e Gemini: payloads, catálogos, streaming e cancelamento |
@@ -43,6 +44,29 @@ ou acessar serviços externos.
 | `npm run test:module -- SecretStorageService` | Operações no Secret Storage, isolamento, espera e propagação de erros |
 | `npm run test:module -- AtlasPromptCustomizationService` | Preferências globais, atualizações parciais, filtragem de diretivas e persistência |
 | `npm run test:module -- AtlasEditorContextService` | Arquivo/seleção, metadados, linhas originais e formatação de contexto truncado |
+| `npm run test:module -- AtlasEmbeddingModelDiscoveryService` | Descoberta ONNX, resolução, remoção, download padrão, falhas e cancelamento |
+| `npm run test:module -- ChatSessionController` | Criação, troca, exclusão, renomeação, seleção ativa e respostas da webview |
+| `npm run test:module -- AtlasQuickAnalysisController` | Marcações, ciclo do editor, concorrência, cancelamento e resultados desatualizados |
+| `npm run test:module -- AtlasQuickAnalysisService` | Prompt rápido, coleta estática opcional, parsing, aliases e cancelamento |
+| `npm run test:module -- AtlasExternalDocumentParser` | Texto, encodings, DOCX/PPTX/XLSX, PDF, limpeza e cancelamento |
+| `npm run test:module -- AtlasCodeContext` | Numeração, limites, truncamento, Unicode, CRLF e linhas originais |
+| `npm run test:module -- AtlasDocumentStructureService` | Símbolos, diagnósticos, relações externas, limites e falhas parciais |
+| `npm run test:module -- AtlasArchitectureRagQueries` | Divisão das consultas por símbolos/linhas, cobertura e Unicode |
+| `npm run test:module -- AtlasRagCodeContext` | Cabeçalhos do índice, restauração do texto e numeração das fontes |
+| `npm run test:module -- AtlasExternalDocumentChunks` | Tamanho, sobreposição, cobertura do conteúdo e intervalos dos trechos |
+| `npm run test:module -- ChatModelWebviewService` | Lista de modelos, atualizações concorrentes, GGUF, GPU, cache e configuração segura |
+| `npm run test:module -- ChatPanelManager` | Rotas, templates reais, recursos, ciclo dos painéis, mensagens e falhas |
+| `npm run test:module -- AtlasLocalModelDefaults` | Defaults da engine e validação estrita dos limites de contexto local |
+| `npm run test:module -- AtlasLocalModelDiscoveryService` | Descoberta GGUF, preservação de ajustes, atualização de metadados, seleção e falhas de IO |
+| `npm run test:module -- AtlasRuntimeLog` | Canal de saída, comando, deduplicação, descarte e falhas de escrita |
+| `npm run test:module -- HardwareDiagnosticService` | Coleta Windows/Linux, fallbacks, validação, GPU, concorrência e invalidação do cache |
+| `npm run test:module -- AtlasNativeRuntime` | Ponte para o launcher Linux, loader por arquitetura, PATH, permissões e isolamento do ambiente |
+| `npm run test:module -- AtlasRuntimeDiagnostics` | Chunks, UTF-8, ANSI, limites, evidências recentes e mensagens de correção |
+| `npm run test:module -- extension` | Ativação, registros do VS Code, eventos de configuração, comandos e descarte |
+| `npm run test:module -- AtlasLayoutService` | Posição primária/secundária, configuração atual e conclusão/falhas da movimentação |
+| `npm run test:module -- AtlasStoragePaths` | Armazenamento global, caminhos Windows/POSIX/UNC e ausência de efeitos no filesystem |
+| `npm run test:module -- ModelParameterCount` | Unidades, decimais, Unicode, misturas de especialistas e precisão dos rótulos |
+| `npm run test:module -- ModelRepositoryDownloads` | Variantes, busca e controles das duas webviews durante progresso e conclusão de downloads |
 | `npm run test:inventory` | Inventário de módulos e lacunas por prioridade |
 | `npm run test:inventory -- --write` | Atualização de `docs/cobertura-de-testes.md` |
 | `npm run check-types:extension` | TypeScript da extensão, sem os exemplos didáticos |
@@ -55,18 +79,28 @@ ou acessar serviços externos.
 Um nome de módulo inexistente causa falha, evitando uma execução vazia com sucesso.
 `node scripts/run-tests.mjs --list` lista os arquivos que serão executados.
 
+Quando há suítes unitárias e de integração com o mesmo nome, `test:module` executa
+ambas. Acrescente `--unit` para selecionar apenas a suíte unitária:
+
+```bash
+npm run test:module -- ChatMessageRouter --unit
+npm run test:module -- ChatResponseController --unit
+npm run test:module -- AtlasRagService --unit
+```
+
 ## Organização
 
 ```text
 tests/
   helpers/                         # Carregamento de TypeScript, ambiente e operações assíncronas
+  unit/extension.test.mjs           # Ativação e ciclo de vida dos registros da extensão
   unit/providers/chat/             # Um arquivo por módulo de src/providers/chat/
   unit/services/rag/               # Um arquivo por módulo executável de src/services/rag/
   unit/services/                   # Edição, sessões, seleção, inferência e APIs cloud/local
   unit/prompt/                     # Montagem das mensagens, resolução de modo e políticas
   unit/repository/                 # Configurações, histórico e persistência vetorial
   unit/managers/                   # Credenciais, Secret Storage e fachada de configuração
-  unit/utils/                      # Contenção de caminhos
+  unit/utils/                      # Caminhos, contexto, runtime, diagnósticos e contagem de parâmetros
   unit/providers/                  # Composição da webview, coordenação e confirmação de edições
   integration/chat/                # Contratos do router e fluxos por responsabilidade
   integration/rag/                 # API pública do AtlasRagService com os módulos reais
@@ -133,17 +167,31 @@ controladores RAG do chat, que continuam em `test:chat`.
 | Armazenamento secreto | `SecretStorageService` |
 | Composição e inicialização da UI | `ChatViewProvider` |
 | Persistência | `AtlasConfigRepository`, `AtlasHistoryRepository`, `AtlasRagRepository` |
-| Conversas e resumos | `AtlasSessionService` |
+| Conversas e resumos | `AtlasSessionService`, `ChatSessionController` |
 | Modelos e inferência | `AtlasSelectionService`, `AtlasInferenceService` |
 | Transporte de inferência | `CloudApiService`, `LocalApiService` |
 | Ciclo de vida da engine | `AtlasLocalEngineService` |
 | Fachada de configuração | `AtlasConfigManager` |
 | Defaults e atualização de preferências | `AtlasConfigDefaults`, `AtlasSettingsService` |
 | Runtimes do RAG | `AtlasChromaService`, `AtlasEmbeddingService` |
+| Modelos de embeddings | `AtlasEmbeddingModelDiscoveryService` |
 | Downloads e instalação | `AtlasEngineDownloadService`, `HuggingFaceModelService` |
 | Montagem e modo dos prompts | `AtlasPromptAssemblyService`, `AtlasPromptModeResolver` |
 | Políticas e perfis de contexto | `AtlasSystemPromptPolicyService`, `AtlasContextProfileService` |
 | Customização e contexto do editor | `AtlasPromptCustomizationService`, `AtlasEditorContextService` |
+| Análise rápida | `AtlasQuickAnalysisController`, `AtlasQuickAnalysisService` |
+| Extração de documentos | `AtlasExternalDocumentParser` |
+| Numeração e truncamento de código | `AtlasCodeContext` |
+| Estrutura e relações de símbolos | `AtlasDocumentStructureService` |
+| Utilitários de contexto RAG | `AtlasArchitectureRagQueries`, `AtlasRagCodeContext`, `AtlasExternalDocumentChunks` |
+| Modelos na webview e painéis | `ChatModelWebviewService`, `ChatPanelManager` |
+| Defaults e descoberta de modelos locais | `AtlasLocalModelDefaults`, `AtlasLocalModelDiscoveryService` |
+| Logs e diagnóstico de hardware | `AtlasRuntimeLog`, `HardwareDiagnosticService` |
+| Runtime nativo e diagnóstico de falhas | `AtlasNativeRuntime`, `AtlasRuntimeDiagnostics` |
+| Ativação e posicionamento da extensão | `extension`, `AtlasLayoutService` |
+| Armazenamento e rótulos de modelos | `AtlasStoragePaths`, `ModelParameterCount` |
+| Despacho e coordenação de respostas | `ChatMessageRouter`, `ChatResponseController` |
+| Fachada pública do RAG | `AtlasRagService` |
 | Contenção de arquivos | `AtlasPathUtils` |
 
 As suítes de repositório usam arquivos reais em diretórios temporários exclusivos.
@@ -296,6 +344,178 @@ da seleção é respeitado também nos trechos truncados. Os cenários com
 `truncateCodeContext` real verificam segmentos distantes e marcadores de omissão sem
 perder as referências de linha; a formatação usa o snapshot recebido e não relê o editor.
 
+`AtlasEmbeddingModelDiscoveryService.test.mjs` verifica raízes configuradas/padrão,
+precedência de modelos, metadados, tamanho, arquivos ONNX e dados externos. Downloads
+usam HTTP simulado e arquivos reais temporários para conferir retomada, arquivos vazios,
+falhas de rede/disco/publicação e cancelamento até a última atualização de progresso.
+Arquivos incompletos não são publicados no destino final. As operações de remoção e
+renomeação são verificadas contra a raiz temporária antes de serem executadas.
+
+`ChatSessionController.test.mjs` instancia diretamente o controlador com
+`AtlasSessionService` real e um repositório em memória. Ela cobre o protocolo da webview,
+gerações ativas, preservação da conversa selecionada ao excluir outra sessão, título
+automático, filtragem de mensagens de sistema e erros dos serviços/webview. Um cenário
+com `AtlasHistoryRepository` real verifica exclusão e renomeação no armazenamento
+temporário sem alterar o histórico das outras sessões.
+
+`AtlasQuickAnalysisController.test.mjs` verifica os métodos públicos do controlador
+com editor e eventos do VS Code simulados e coleta de contexto real. A suíte cobre
+severidades, ranges, hovers, cache por documento, limpeza das marcações, protocolos
+da webview e falhas. Os cenários concorrentes verificam substituição de gerações,
+cancelamento próprio/externo, isolamento entre documentos e descarte de resultados
+após edição, fechamento ou descarte do controlador. As inscrições são liberadas
+em sucesso, falha e cancelamento; o controlador não altera o texto do documento.
+
+`AtlasQuickAnalysisService.test.mjs` cobre montagem do prompt numerado, modo rápido
+forçado, coleta opcional de símbolos/diagnósticos/relações, aliases de severidade e
+categoria, detalhes legados e filtragem de registros malformados. Números de linha
+não aceitam coerção de booleanos/listas; classificações e mensagens exigem strings.
+Há cancelamentos entre etapas e durante a inferência, além de cenários com montagem
+real de prompts. Nenhum modelo de IA, provedor de linguagem ou API externa é chamado.
+
+`AtlasExternalDocumentParser.test.mjs` cobre as extensões suportadas, normalização,
+UTF-8/UTF-16, limites da view de bytes, JSON e HTML. Os arquivos Office são ZIPs reais
+criados em memória, com parágrafos, runs, entidades, strings compartilhadas, fórmulas
+em cache e células vazias/esparsas. As operações assíncronas de PDF são controladas
+para verificar cancelamento, falhas, encerramento antecipado e liberação de páginas,
+tarefas e inscrições. Há também extração de um PDF mínimo com o runtime instalado,
+sem simular o pacote nem acessar arquivos ou serviços externos.
+
+`AtlasCodeContext.test.mjs` exercita diretamente as funções públicas. Ela verifica
+numeração com offsets, alinhamento, conteúdo literal, limites válidos/inválidos,
+marcadores de omissão e independência dos resultados. Cenários determinísticos
+percorrem todos os limites de caracteres de textos com CRLF, Unicode e quebras mistas,
+conferindo o tamanho enviado, as fronteiras dos segmentos e suas linhas originais.
+
+`AtlasDocumentStructureService.test.mjs` usa o serviço real com provedores de linguagem
+simulados nas APIs do VS Code. Ela cobre árvores de símbolos, `SymbolInformation`
+legado, diagnósticos e resumos com intervalos inclusivos. As relações verificam posições
+de consulta, deduplicação de referências, arquivos externos, execução sequencial,
+limite de 30 candidatos e preservação da evidência quando uma consulta falha.
+
+`AtlasArchitectureRagQueries.test.mjs` confere o limite de 1.200 caracteres, a preferência
+por símbolos e linhas, normalização de quebras, filtragem dos limites de símbolos e
+cobertura do texto sem dividir caracteres Unicode. `AtlasRagCodeContext.test.mjs`
+verifica numeração original, cabeçalhos LF/CRLF/CR, restauração de espaços/linhas vazias
+dos índices legados e rejeição de intervalos inseguros, contraditórios ou incompatíveis.
+Os dois arquivos são independentes e carregam diretamente seus módulos reais.
+
+`AtlasExternalDocumentChunks.test.mjs` verifica geração preguiçosa, mínimo de tamanho,
+sobreposição limitada, parâmetros inválidos e intervalos originais de cada trecho.
+Cenários com diferentes tamanhos, sobreposições e LF/CRLF/CR conferem que nenhum
+caractere significativo é perdido e que os trechos preservam pares Unicode válidos.
+Essas suítes não leem arquivos do usuário nem acessam serviços externos.
+
+`ChatModelWebviewService.test.mjs` verifica a publicação imediata e o enriquecimento
+após 250 ms com relógio controlado, incluindo listas concorrentes para a mesma webview
+e webviews independentes. Ela cobre metadados, parâmetros, seleção, tamanhos e saúde
+da engine. Os arquivos GGUF são fixtures binárias reais e temporárias: tipos inteiros,
+strings, arrays, cache por tamanho/mtime, dados truncados, contagens inválidas,
+limites de leitura e fechamento dos descritores. Comandos de hardware são simulados
+para NVIDIA, registro e WMI, com fallback, cache de dez segundos, outras plataformas
+e persistência da configuração segura de camadas.
+
+`ChatPanelManager.test.mjs` usa os seis templates reais da extensão para verificar
+CSP, recursos existentes, ordem dos scripts e versionamento por mtime. A API do
+VS Code é simulada para cobrir rotas, reaproveitamento dos grupos, troca de telas,
+descarte/reabertura, credenciais, broadcasts e handlers síncronos/assíncronos.
+IDs de modelos incluem caracteres Unicode, quebras, aspas, tags e sequências com
+`$`, verificando que entram no HTML como JSON literal. Falhas de entrega são tratadas
+sem bloquear os demais painéis nem produzir rejeições não observadas.
+
+`AtlasLocalModelDefaults.test.mjs` verifica os defaults documentados de geração,
+contexto e parâmetros automáticos da engine. A validação de contexto cobre os
+limites inclusivos de 1 a 1.000.000 tokens, inteiros intermediários, números inválidos
+e outros tipos, garantindo que não ocorram coerções nem execução de hooks do objeto.
+
+`AtlasLocalModelDiscoveryService.test.mjs` usa arquivos temporários reais e o
+`AtlasConfigManager` real para verificar registro e persistência. Ela cobre pasta
+padrão/customizada, extensões, nomes Unicode, tags, quantização, provedores e tamanho.
+Os rescans verificam preservação de ajustes, preenchimento de defaults ausentes,
+metadados, idempotência, mudança de pasta, seleção ativa e preservação do modo cloud.
+A fronteira de filesystem da descoberta permite reproduzir erros de IO, tamanhos de
+modelos sem criar arquivos grandes e desaparecimento de arquivos durante o scan.
+Uma alteração de configuração durante a leitura não mistura arquivos de duas pastas.
+
+`AtlasRuntimeLog.test.mjs` usa o módulo real com canal e comandos do VS Code
+simulados. Ela verifica timestamp controlado, identificação do serviço, mensagens
+literais, deduplicação por identidade do erro, inicialização, comando de abertura e
+descarte das inscrições. Uma inicialização antiga não pode limpar o canal atual;
+falhas na escrita não substituem o erro de runtime nem impedem nova tentativa.
+
+`HardwareDiagnosticService.test.mjs` simula `os` e `execFileSync` nas fronteiras de
+importação, sem executar PowerShell, shells ou comandos de hardware reais. A suíte
+cobre Windows, Linux e outras plataformas, RAM/CPU, registro, WMI, candidatos de
+`nvidia-smi`, PCI, DRM, espaço livre, timeouts e respostas inválidas. Ela confere
+seleção de GPU, associação entre nome/fornecedor e memória, números inválidos,
+heurística de WMI truncado e argumentos dos comandos. Os testes de cache verificam
+coleta compartilhada, cópias independentes, invalidação durante a coleta, novas
+requisições concorrentes e recuperação depois de uma falha.
+
+`AtlasNativeRuntime.test.mjs` verifica execução direta fora do Linux, delegação para
+o launcher da extensão, preservação dos argumentos e propagação dos erros originais.
+Os testes também carregam o `resources/linux-runtime/launch.cjs` real por essa ponte,
+com filesystem e processo Linux simulados em uma VM. Ela cobre x64/arm64, arquivos
+ausentes, arquitetura não suportada, PATH, restauração de permissões e separadores
+inválidos, sem executar binários nem alterar o ambiente do Extension Host.
+
+`AtlasRuntimeDiagnostics.test.mjs` verifica os limites de 8.192 caracteres acumulados
+e 1.800 caracteres de detalhes exibidos, preservando pares Unicode nos cortes.
+Buffers UTF-8 e sequências ANSI são divididos em todas as posições para reproduzir
+chunks de processos. A suíte cobre arrays de bytes, chunks vazios, exclusão de stack
+traces/progresso, três evidências distintas mais recentes, leitura sem consumo do
+buffer e isolamento entre instâncias. As mensagens de GLIBC, C++, OpenMP, OpenSSL e
+permissões verificam precedência e ausência de correções para sinais que não indicam
+esses erros. O script `test-native-startup` continua separado e testa processos Node
+reais com falhas controladas.
+
+`extension.test.mjs` carrega a ativação real e o `AtlasRuntimeLog`, substituindo
+somente o provider e as APIs do VS Code. Ela verifica ordem de inicialização,
+contratos declarados no manifesto, registros, eventos de configuração, abertura dos
+logs, espera/falha do download e descarte. Falhas nos registros de view, evento e
+comando mantêm o descarte do provider inscrito no contexto.
+
+`AtlasLayoutService.test.mjs` verifica as quatro combinações de posição desejada e
+barra primária, fallback para esquerda, atualização da configuração entre chamadas,
+espera do comando e propagação de falhas. `AtlasStoragePaths.test.mjs` verifica a raiz
+global, arquivos de configuração/modelos/engines, normalização, Unicode e ausência
+de criação de arquivos. Casos Windows, UNC e POSIX usam as implementações reais de
+`node:path` para cada formato, sem depender da plataforma que executa a suíte.
+
+`ModelParameterCount.test.mjs` cobre unidades abreviadas e por extenso, caixa,
+normalização NFKC, vírgula decimal, fatores de misturas de especialistas e precedência
+dos padrões. Ela confere nomes não identificáveis, independência entre chamadas e
+formatação textual de números longos, preservando dígitos significativos sem
+arredondamento de ponto flutuante nem notação científica.
+
+As suítes unitárias de `ChatMessageRouter`, `ChatResponseController` e
+`AtlasRagService` ficam nos caminhos correspondentes em `tests/unit/`. As suítes
+anteriores em `tests/integration/` continuam separadas e executam os colaboradores
+reais para cobrir os fluxos completos.
+
+`ChatMessageRouter.test.mjs` substitui os controladores nas fronteiras de importação
+e verifica cada rota, assinatura, ordem do tratamento de credenciais e espera por
+handlers assíncronos. Os callbacks verificam visibilidade e sessão corrente,
+consolidação de gerações e protocolo de erro. Payloads sem objeto/tipo de mensagem
+válido são ignorados antes de chamar os colaboradores.
+
+`ChatResponseController.test.mjs` instancia diretamente o controlador, com serviços
+de sessão, montagem, inferência, edição e RAG simulados. Ela cobre streaming com
+espera da entrega à webview, metadados, persistência, sumarização em background,
+notificações, perfis de contexto e permissões locais/cloud. Os cenários de análise
+arquitetural verificam limites do editor, consultas sobre o código completo,
+símbolos, contexto estático e metadados de refatoração. Cancelamentos interrompem o
+avanço após etapas que resolvem tarde, preservam respostas parciais uma única vez
+e mantêm gerações independentes por sessão. Os snapshots do serviço de sessão são
+cópias, permitindo detectar notificações com títulos desatualizados.
+
+`AtlasRagService.test.mjs` substitui os subserviços de indexação, recuperação e
+watchers, exercitando a composição da fachada e suas regras próprias. Ela verifica
+delegação, callbacks de ciclo de vida, seleção de workspace/pasta/projeto, registro,
+marcação de índices desatualizados e notificações. A remoção em lote cobre bloqueio
+durante indexações, execução sequencial e falhas parciais; falhas ao descartar
+watchers ainda permitem tentar encerrar o runtime Chroma.
+
 O carregador `loadTypeScript` aceita `mockImports` para substituir explicitamente
 dependências nas fronteiras de importação, inclusive imports dinâmicos. O código dos módulos continua sendo
 compilado do `src/`; os helpers não substituem os métodos internos testados.
@@ -303,6 +523,17 @@ compilado do `src/`; os helpers não substituem os métodos internos testados.
 O [inventário por módulo](cobertura-de-testes.md) registra as lacunas restantes e a
 ordem sugerida. A presença de um arquivo de teste não é uma porcentagem de cobertura
 de linhas ou branches; importações indiretas também não contam como suíte própria.
+
+## Regressões da interface do repositório
+
+`tests/unit/webview/search/ModelRepositoryDownloads.test.mjs` carrega em jsdom o HTML
+real e os scripts servidos pelo `ChatPanelManager`, na ordem da webview. A ponte do
+VS Code é simulada e não há downloads nem rede. Os cenários verificam preservação do
+menu de variantes GGUF/ONNX, foco, seleção de texto, rascunho da busca, rolagem e
+identidade dos controles durante mensagens de progresso e conclusão. Também cobrem
+download de outra variante, cancelamento, histórico, filtros, paginação e abertura
+externa, além do painel de downloads e dos cards no repositório integrado ao chat.
+O DOM simulado não substitui uma verificação visual no navegador ou no VS Code.
 
 ## Como adicionar cobertura
 

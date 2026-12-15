@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
+import { randomUUID } from "crypto";
 import { AtlasConfigManager } from "../managers/AtlasConfigManager";
 import { RagEmbeddingModelInfo } from "../interfaces/AtlasRagTypes";
 
@@ -94,6 +95,7 @@ export class AtlasEmbeddingModelDiscoveryService {
     onProgress?: (progress: EmbeddingModelDownloadProgress) => void,
     signal?: AbortSignal,
   ): Promise<RagEmbeddingModelInfo> {
+    this.throwIfAborted(signal);
     const destinationRoot = path.join(
       this.getModelsDir(),
       DEFAULT_EMBEDDING_MODEL_ID,
@@ -108,7 +110,7 @@ export class AtlasEmbeddingModelDiscoveryService {
 
       const relativePath = DEFAULT_EMBEDDING_MODEL_FILES[index];
       const destination = path.join(destinationRoot, relativePath);
-      const skipped = this.isFile(destination);
+      const skipped = this.isFile(destination) && fs.statSync(destination).size > 0;
 
       onProgress?.({
         fileName: relativePath,
@@ -116,11 +118,13 @@ export class AtlasEmbeddingModelDiscoveryService {
         totalFiles: DEFAULT_EMBEDDING_MODEL_FILES.length,
         skipped,
       });
+      this.throwIfAborted(signal);
 
       if (!skipped) {
         await fs.promises.mkdir(path.dirname(destination), {
           recursive: true,
         });
+        this.throwIfAborted(signal);
         const response = await fetch(
           `${DEFAULT_EMBEDDING_MODEL_BASE_URL}/${relativePath}`,
           { signal },
@@ -134,7 +138,10 @@ export class AtlasEmbeddingModelDiscoveryService {
 
         const bytes = new Uint8Array(await response.arrayBuffer());
         this.throwIfAborted(signal);
-        await fs.promises.writeFile(destination, bytes);
+        if (bytes.length === 0) {
+          throw new Error(`O arquivo baixado está vazio: ${relativePath}`);
+        }
+        await this.writeDownloadedFile(destination, bytes, signal);
       }
 
       onProgress?.({
@@ -145,11 +152,13 @@ export class AtlasEmbeddingModelDiscoveryService {
       });
     }
 
-    await fs.promises.writeFile(
+    this.throwIfAborted(signal);
+    await this.writeDownloadedFile(
       path.join(destinationRoot, "atlas-model.json"),
-      JSON.stringify(DEFAULT_EMBEDDING_MODEL_METADATA, null, 2),
-      "utf8",
+      Buffer.from(JSON.stringify(DEFAULT_EMBEDDING_MODEL_METADATA, null, 2)),
+      signal,
     );
+    this.throwIfAborted(signal);
 
     return this.createModelInfo(destinationRoot, "custom");
   }
@@ -163,6 +172,13 @@ export class AtlasEmbeddingModelDiscoveryService {
 
   public resolveActiveModelPath(): ActiveEmbeddingModelPath {
     const modelId = this.configManager.getConfig().rag.embeddingModel;
+    if (
+      typeof modelId !== "string" || !modelId.trim() ||
+      modelId === "." || modelId === ".." || /[\\/\0]/.test(modelId) ||
+      path.win32.parse(modelId).root !== ""
+    ) {
+      throw new Error("O identificador do modelo de embeddings é inválido.");
+    }
 
     for (const root of this.getDiscoveryRoots()) {
       if (
@@ -215,7 +231,7 @@ export class AtlasEmbeddingModelDiscoveryService {
     const modelPath = path.resolve(model.path);
     const relative = path.relative(modelsDir, modelPath);
 
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       throw new Error(
         "Por segurança, apenas subpastas dentro da raiz correspondente de modelos de embeddings podem ser excluídas.",
       );
@@ -234,7 +250,7 @@ export class AtlasEmbeddingModelDiscoveryService {
     if (userRoot) {
       const relative = path.relative(path.resolve(userRoot), path.resolve(modelPath));
 
-      if (!relative.startsWith("..") && !path.isAbsolute(relative)) {
+      if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
         return "custom";
       }
     }
@@ -431,6 +447,22 @@ export class AtlasEmbeddingModelDiscoveryService {
   private throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) {
       throw new Error("Download do modelo de embeddings cancelado.");
+    }
+  }
+
+  private async writeDownloadedFile(
+    destination: string,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const temporaryPath = `${destination}.${randomUUID()}.download`;
+    try {
+      this.throwIfAborted(signal);
+      await fs.promises.writeFile(temporaryPath, bytes);
+      this.throwIfAborted(signal);
+      await fs.promises.rename(temporaryPath, destination);
+    } finally {
+      await fs.promises.rm(temporaryPath, { force: true });
     }
   }
 

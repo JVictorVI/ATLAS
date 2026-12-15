@@ -13,20 +13,25 @@ export function formatRagCodeContent(
   const lastLine = result.endLine;
   if (
     typeof firstLine !== "number" ||
-    !Number.isInteger(firstLine) ||
+    !Number.isSafeInteger(firstLine) ||
     firstLine < 1 ||
     typeof lastLine !== "number" ||
-    !Number.isInteger(lastLine) ||
+    !Number.isSafeInteger(lastLine) ||
     lastLine < firstLine
   ) {
     return null;
   }
 
   // Index headers are metadata, not source lines.
-  const header = result.content.match(
-    /^Arquivo: [^\r\n]*\nLinguagem: [^\r\n]*\nLinhas: \d+-\d+\n\n/,
-  )?.[0] ?? "";
-  let code = result.content.slice(header.length).replace(/\r\n|\r/g, "\n");
+  const indexedContent = result.content.replace(/\r\n|\r/g, "\n");
+  const headerMatch = indexedContent.match(
+    /^Arquivo: [^\r\n]*\nLinguagem: [^\r\n]*\nLinhas: (\d+)-(\d+)\n\n/,
+  );
+  if (headerMatch && (Number(headerMatch[1]) !== firstLine || Number(headerMatch[2]) !== lastLine)) {
+    return null;
+  }
+  const header = headerMatch?.[0] ?? "";
+  let code = indexedContent.slice(header.length);
 
   // Older indexes trimmed the chunk, losing blank lines and edge indentation.
   // Restore them only when the original range still matches the indexed text.

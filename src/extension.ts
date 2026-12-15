@@ -5,6 +5,9 @@ import { initializeAtlasRuntimeLog } from "./services/AtlasRuntimeLog";
 export function activate(context: vscode.ExtensionContext) {
   initializeAtlasRuntimeLog(context);
   const provider = new ChatViewProvider(context);
+  context.subscriptions.push({
+    dispose: () => provider.dispose(),
+  });
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
@@ -37,8 +40,4 @@ export function activate(context: vscode.ExtensionContext) {
       await provider.downloadEngineAI();
     }),
   );
-
-  context.subscriptions.push({
-    dispose: () => provider.dispose(),
-  });
 }

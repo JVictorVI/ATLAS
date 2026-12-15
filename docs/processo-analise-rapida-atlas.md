@@ -1,6 +1,6 @@
 # Processo de Análise Rápida
 
-Atualizado em 15 de agosto de 2026.
+Atualizado em 11 de dezembro de 2026.
 
 Este documento descreve como o ATLAS executa a análise rápida do arquivo atual e aplica marcações no editor.
 
@@ -45,7 +45,16 @@ activeAnalyses
 issuesByDocument
 ```
 
-`activeAnalyses` é um mapa indexado por `sessionId`, `generationId` ou por uma chave standalone. Se a execução veio por botão, um novo `AbortController` é criado e a análise anterior da mesma chave é abortada. Se veio do chat, o sinal de cancelamento da geração é reutilizado.
+`activeAnalyses` é um mapa indexado por `sessionId`, `generationId` ou por uma chave
+standalone. Cada execução recebe um `AbortController` próprio. Quando há um sinal
+externo, seu cancelamento é encaminhado ao controlador interno; cancelar a análise
+não aborta o controlador externo. Uma nova execução da mesma chave aborta a anterior,
+e o término da execução antiga não remove o registro da nova.
+
+O registro mantém o documento e sua versão. Edição ou fechamento cancelam as análises
+daquele documento; a versão também é conferida antes de aplicar resultados. O descarte
+do controlador cancela todas as execuções e impede novos trabalhos. As inscrições de
+cancelamento são liberadas ao finalizar ou interromper a análise.
 
 Durante a execução, a Webview recebe:
 
@@ -82,6 +91,13 @@ Se ativada:
 2. `buildSummary` gera resumo de estrutura;
 3. se configurado, inclui diagnósticos;
 4. se configurado, inclui relações entre símbolos.
+
+`AtlasDocumentStructureService` preserva a hierarquia e filtra símbolos legados de
+outros documentos. Os intervalos apresentados são inclusivos: o fim de um range na
+coluna zero da próxima linha não inclui aquela linha. As consultas de referências
+são sequenciais e limitadas a 30 símbolos; a indicação de limite só aparece quando
+havia mais candidatos. Uma falha individual é informada como limitação, preservando
+as relações obtidas para os demais símbolos.
 
 O resumo é logado com prefixo:
 
@@ -180,6 +196,11 @@ Aliases aceitos:
 
 Erros de parsing viram erro de análise rápida.
 
+As linhas aceitam números inteiros ou strings decimais inteiras; booleanos, listas e
+outras notações em strings são rejeitados. Severidade e categoria exigem aliases
+conhecidos em strings, sem aceitar propriedades herdadas de objetos. `message`
+precisa ser uma string não vazia; detalhes opcionais com tipos inválidos ficam vazios.
+
 ## Sanitização
 
 Depois do parser, o controller chama `sanitizeIssues`:
@@ -227,6 +248,9 @@ Quando o editor ativo muda, `restoreDecorations` reaplica marcações do documen
 Quando o documento muda, as marcações daquele documento são removidas para evitar linhas desatualizadas.
 
 Quando o documento fecha, as marcações são removidas da memória.
+
+A disponibilidade enviada à interface sempre corresponde ao editor atualmente ativo,
+inclusive quando uma análise de outro documento termina em segundo plano.
 
 ## Resultado na Webview
 

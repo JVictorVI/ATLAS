@@ -39,9 +39,9 @@ export class ChatResponseController {
       typeof data.generationId === "string" && data.generationId.trim()
         ? data.generationId.trim()
         : undefined;
-    const usesLocalEngine = this.deps.configManager.isLocalMode();
 
     try {
+      const usesLocalEngine = this.deps.configManager.isLocalMode();
       this.deps.configManager.requireResolvedSelectionForCurrentMode();
 
       const requestedSessionId =
@@ -127,6 +127,7 @@ export class ChatResponseController {
           },
         );
       }
+      this.throwIfAborted(responseController.signal);
 
       if (shouldApplyDirectCodeEdit) {
         responseSnapshot.forcedMode = "code-edit";
@@ -137,6 +138,7 @@ export class ChatResponseController {
           ragDestinationAllowed,
           responseController.signal,
         );
+        this.throwIfAborted(responseController.signal);
 
         await this.handleDirectCodeEdit(
           session,
@@ -178,6 +180,7 @@ export class ChatResponseController {
             session.id,
             "Análise Arquitetural",
           );
+          session.title = "Análise Arquitetural";
 
           await webview.postMessage({
             type: "sessoesAtualizadas",
@@ -185,6 +188,7 @@ export class ChatResponseController {
           });
         }
       }
+      this.throwIfAborted(responseController.signal);
 
       let ragContext: string[] = [];
       let ragSources: RagContextSource[] = [];
@@ -211,6 +215,7 @@ export class ChatResponseController {
             promptResult.mode === "architectural-analysis" && rawEditorContext
               ? await this.getArchitectureRagSymbolStartLines(rawEditorContext)
               : [];
+          this.throwIfAborted(responseController.signal);
           const ragQuery =
             promptResult.mode === "architectural-analysis" && rawEditorContext
               ? buildArchitectureRagQueries(
@@ -235,6 +240,7 @@ export class ChatResponseController {
               ? rawEditorContext?.document.uri.fsPath
               : undefined,
           );
+          this.throwIfAborted(responseController.signal);
           ragContext = retrieval.context;
           ragSources = retrieval.sources;
           interruptedRagSources = ragSources;
@@ -291,6 +297,7 @@ export class ChatResponseController {
       if (staticAnalysisWillRun && editorContext) {
         const structureContext =
           await this.deps.buildDocumentStructureContext(editorContext.document);
+        this.throwIfAborted(responseController.signal);
 
         promptResult = this.deps.promptAssemblyService.buildMessages({
           userQuestion: data.value,
@@ -312,6 +319,7 @@ export class ChatResponseController {
         });
       }
 
+      this.throwIfAborted(responseController.signal);
       if (promptResult.mode === "quick-analysis") {
         responseSnapshot.forcedMode = "quick-analysis";
         await this.handleQuickAnalysisFromChat(
@@ -354,7 +362,7 @@ export class ChatResponseController {
             { signal: responseController.signal },
           );
 
-      this.throwIfAborted(responseController);
+      this.throwIfAborted(responseController.signal);
 
       const assistantMetadata = this.buildAssistantMetadata(
         promptResult.mode,
@@ -552,6 +560,7 @@ export class ChatResponseController {
       role: "user",
       content: userContent,
     });
+    this.throwIfAborted(signal);
 
     await this.deps.executeQuickAnalysis(webview, {
       source: "chat",
@@ -574,6 +583,7 @@ export class ChatResponseController {
     generationId?: string,
     ragContext?: string[],
   ): Promise<void> {
+    this.throwIfAborted(signal);
     const result = await this.deps.executeDirectCodeEdit(webview, {
       userRequest: userContent,
       sessionId: session.id,
@@ -581,6 +591,7 @@ export class ChatResponseController {
       ragContext,
       signal,
     });
+    this.throwIfAborted(signal);
 
     if (!result.approved) {
       await webview.postMessage({
@@ -842,8 +853,8 @@ export class ChatResponseController {
     };
   }
 
-  private throwIfAborted(responseController: AbortController): void {
-    if (!responseController.signal.aborted) {
+  private throwIfAborted(signal: AbortSignal): void {
+    if (!signal.aborted) {
       return;
     }
 
